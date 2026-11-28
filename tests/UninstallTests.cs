@@ -613,7 +613,7 @@ namespace HallowUninstall.Tests
             Family.Stopping = false; Family.Serve("Uninstall", c.Command);
             Func<string, string> send = line => { string reply = null; var t = new Thread(() => reply = Family.Send("Uninstall", line, 15000)); t.Start(); Pump(() => !t.IsAlive, 20000); return reply; };
             Ok(Family.PipeName("Uninstall").StartsWith("HallowFamily.Uninstall." + Environment.UserName) && Family.PipeName("Uninstall").Contains(".test"), "pipe name: HallowFamily.Uninstall.<user> (+ a test suffix in test mode)");
-            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"1.0\""), "ping");
+            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"1.1\""), "ping");
             var st = send("status");
             Ok(st != null && st.StartsWith("ok ") && st.Contains("\"installedApps\":") && st.Contains("\"orphanDriversServices\":") && st.Contains("\"historyEntries\":1"), "status: counts");
             var menu = send("menu");

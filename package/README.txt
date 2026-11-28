@@ -1,4 +1,7 @@
-HALLOW UNINSTALL 1.0 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.1 - removes apps completely, leftovers included
+
+NEW IN 1.1: a cleaner, calmer look matching Hallow Hub (text tabs, a slim status bar, quieter lists and buttons).
+Remove and Uninstall stay clearly red.
 
 HOW TO INSTALL
 1. Right-click the zip > Properties > tick "Unblock" > OK

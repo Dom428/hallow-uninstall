@@ -7,6 +7,12 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.1
+
+- A cleaner, calmer look matching Hallow Hub: text tabs on top (Installed, Orphans, History) with Rescan, a "..." More menu and
+  Settings on the right, a slim status bar, app rows without frames whose Uninstall shows on hover, quiet filter pills, and
+  confirmation dialogs in the app's own light / dark look - Remove and Uninstall stay clearly red. Nothing else changed.
+
 ## Features
 
 **Installed** - every app Windows knows:
@@ -148,7 +154,7 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 ```powershell
 .\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
 tests\UninstallTests.exe  # 238 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
-.\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 880 px, from a made-up PC (Demo.cs)
+.\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 860 px (the minimum), plus the confirmation dialogs, from a made-up PC (Demo.cs)
 .\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
 ```
 

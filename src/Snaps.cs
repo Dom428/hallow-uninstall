@@ -1,4 +1,4 @@
-// Hallow Uninstall - "--snap <folder>": every page drawn to PNGs in dark and light, at 1200 and 880 px wide, from the made-up PC in
+// Hallow Uninstall - "--snap <folder>": every page drawn to PNGs in dark and light, at 1200 and 860 px wide (+ the confirmation dialogs), from the made-up PC in
 // Demo.cs (fake layers only - no registry, disk, service, task or package of this PC is read; nothing is saved; no pipe).
 using System;
 using System.IO;
@@ -17,12 +17,12 @@ namespace HallowUninstall
             {
                 Look.IsLight = light; Accent.Hex = Accent.Own; Program.LoadTheme(app);
                 var look = light ? "light" : "dark";
-                foreach (var wide in new[] { 1200, 880 })
+                foreach (var wide in new[] { 1200, 860 })   // v1.1: 860 = the window's minimum width
                 {
                     double h = wide == 1200 ? 780 : 680; var tag = look + "-" + wide;
                     MainWindow w; Controller c;
-                    // Installed
-                    Make(out c, out w); w.Go("installed");
+                    // Installed (Glimmer Photo drawn as if the mouse were on it: its Uninstall shows on hover)
+                    Make(out c, out w); w.HoverId = Demo.GlimmerKey; w.Go("installed");
                     Snap.Save(w, Path.Combine(dir, "installed-" + tag + ".png"), wide, h); Done(w);
                     Make(out c, out w); w.Filter = "unused"; w.Sort = "size"; w.Go("installed");
                     Snap.Save(w, Path.Combine(dir, "installed-unused-" + tag + ".png"), wide, h); Done(w);
@@ -30,7 +30,17 @@ namespace HallowUninstall
                     Make(out c, out w); w.OrphanAdvanced = true;
                     foreach (var f in c.Orphans.Items.Where(x => x.Target == "BlueStacksDrv_nxt" || x.Title == "BlueStacks_nxt")) w.OrphanTicks.Add(f.Id);
                     w.Go("orphans");
-                    Snap.Save(w, Path.Combine(dir, "orphans-" + tag + ".png"), wide, h); Done(w);
+                    Snap.Save(w, Path.Combine(dir, "orphans-" + tag + ".png"), wide, h);
+                    // v1.1: the confirmation dialogs (Remove is red, never the default), once per look
+                    if (wide == 1200)
+                    {
+                        var chosen = c.Orphans.All.Where(f => w.OrphanTicks.Contains(f.Id)).ToList();
+                        var d = new AskDialog(null, MainWindow.RemoveTitle(chosen), MainWindow.RemoveWarning(chosen), "Remove", true);
+                        Snap.Save(d, Path.Combine(dir, "confirm-remove-" + look + ".png"), 480, 0); d.Close();
+                        d = new AskDialog(null, MainWindow.RestoreTitle, MainWindow.RestoreText, "Restore", false);
+                        Snap.Save(d, Path.Combine(dir, "confirm-restore-" + look + ".png"), 480, 0); d.Close();
+                    }
+                    Done(w);
                     var w3 = Again(c, w2 => { w2.OrphanAdvanced = true; w2.Go("orphans"); }); Snap.Save(w3, Path.Combine(dir, "orphans-full-" + tag + ".png"), wide, 0); Done(w3);
                     // the uninstall flow: confirm, then leftovers (the fake uninstaller ran), then done
                     Make(out c, out w); var glim = c.Apps.First(a => a.Id == Demo.GlimmerKey);

@@ -23,14 +23,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.0";
+        public const string Version = "1.1";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -343,8 +343,8 @@ namespace HallowUninstall
         public void InstallUpdate(Window owner)
         {
             if (pending == null) return;
-            if (Busy) { MessageBox.Show(owner, "An uninstall or removal is still running - update when it's done.", "Update Hallow Uninstall"); return; }
-            if (MessageBox.Show(owner, "Install Hallow Uninstall v" + pending.Version.ToString(2) + " now?\n\nIt downloads from GitHub, checks the file, and reopens by itself.", "Update Hallow Uninstall", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            if (Busy) { AskDialog.Tell(owner, "Update Hallow Uninstall", "An uninstall or removal is still running - update when it's done."); return; }
+            if (!AskDialog.Confirm(owner, "Install Hallow Uninstall v" + pending.Version.ToString(2) + " now?", "It downloads from GitHub, checks the file, and reopens by itself.", "Update now", false)) return;
             var r = pending; UpdateText = "Updating..."; Fire();
             new Thread(() => { var err = Updater.Install(r); ui.BeginInvoke(new Action(() => { UpdateText = err ?? "Installing - Hallow Uninstall reopens by itself."; Fire(); })); }) { IsBackground = true }.Start();
         }

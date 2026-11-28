@@ -1,6 +1,10 @@
 # Hallow Uninstall - roadmap
 
-## 1.0 (this version)
+## 1.1 (this version)
+- A cleaner, calmer look matching Hallow Hub: text tabs, a "..." More menu, a slim status bar, frameless rows with hover actions,
+  quiet filter pills, themed confirmation dialogs (destructive buttons stay red).
+
+## 1.0
 - Installed apps (HKLM 64 / 32, HKCU, Store) with icon, size, install date, last used; search, sort, filters.
 - Uninstall with the app's own uninstaller (Silent = its quiet uninstall), MSI via msiexec, Store via Remove-AppxPackage; waits for it.
 - Leftover scan with confidence and reasons; only high-confidence ticked; never Windows, shared folders or other apps.
@@ -10,7 +14,7 @@
 - History with one-click registry restore; anti-cheat protection (Advanced only, never ticked).
 - Family: pipe, status.json (counts only), theme, crash reports, updater, --snap.
 
-## 1.1 - next
+## 1.2 - next
 - **Bulk uninstall**: tick several apps, run their uninstallers one after another (silent where possible), one leftover review at the end.
 - **Forced uninstall** for apps whose uninstaller is missing or broken: go straight to leftovers (today: "Scan for leftovers anyway").
 - **Store app details**: logo, display name and publisher from the package manifest; size of the app's own data folder.
@@ -18,7 +22,7 @@
 - **Orphans: drivers in `System32\drivers`** whose `.sys` is there but signed by a vendor with no installed app (needs signature reading).
 - Keyboard: Delete = Uninstall, Space = tick, arrows in lists.
 
-## 1.2
+## 1.3
 - **Startup manager** view (Run keys, Startup folders, tasks that start at logon) with enable / disable - disable only, never delete.
 - **Restore from History**: also put files back from the Recycle Bin (IFileOperation on the bin's items, as Hallow Files does).
 - Re-create deleted services from their .reg backup without a restart (SCM `CreateService` from the backed-up values).

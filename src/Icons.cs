@@ -23,6 +23,7 @@ namespace HallowUninstall
             { "Restore registry backup", "rotate-left" }, { "Open Recycle Bin", "trash-can-arrow-up" }, { "Open backups folder", "folder-open" }, { "Open folder", "folder-open" },
             { "Tick all high-confidence", "square-check" }, { "Untick all", "xmark" }, { "Stop waiting", "hourglass-half" }, { "Show details", "chevron-down" }, { "Hide details", "chevron-right" },
             { "Skip leftovers", "xmark" }, { "Back", "chevron-right" }, { "Open the data folder", "folder-open" },
+            { "More", "ellipsis" }, { "Remove", "broom" }, { "Restore", "rotate-left" }, { "Close anyway", "xmark" },
         };
         static readonly string[][] Prefixes = { new[] { "Update", "download" }, new[] { "Remove ", "broom" } };
         public static string ForLabel(string label)

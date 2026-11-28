@@ -85,7 +85,7 @@ namespace HallowUninstall
             { "#16121C", Look.LBg }, { "#1A1522", Look.LPanel }, { "#1C1724", Look.LPanel }, { "#211B2A", Look.LPanel }, { "#241E2E", Look.LPanel },
             { "#2A2333", Look.LPanel2 }, { "#2E2639", Look.LPanel2 }, { "#3A3248", Look.LBorder }, { "#55496A", "#B4A8CC" }, { "#58566A", "#A39CB2" },
             { "#5A5268", "#A39CB2" }, { "#CDCAD6", "#FFFFFF" }, { "#6ED28C", Look.LGreen }, { "#ECE8F4", Look.LText }, { "#8F88A0", Look.LMuted },
-            { "#A98BE0", Look.LLilac }, { "#C8414B", "#F6D5D8" }, { "#E05A64", Look.LRed }, { "#E0424C", Look.LRed }, { "#E0A030", Look.LAmber }, { "#FFB060", Look.LAmberText },
+            { "#A98BE0", Look.LLilac }, { "#C8414B", "#F6D5D8" }, { "#CFC8DC", "#3E3850" }, { "#D23A45", Look.LRed }, { "#E05A64", Look.LRed }, { "#E0424C", Look.LRed }, { "#E0A030", Look.LAmber }, { "#FFB060", Look.LAmberText },
         };
         public static SolidColorBrush B(string hex) { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(Look.Pick(hex, Map))); }
         public static Color C(string hex) { return (Color)ColorConverter.ConvertFromString(Look.Pick(hex, Map)); }
@@ -157,10 +157,16 @@ namespace HallowUninstall
         public static Style St(string key) { return (Style)Application.Current.FindResource(key); }
         public static TextBlock Heading(string text) { return new TextBlock { Text = text, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6), Foreground = Res("Text") }; }
         public static TextBlock Small(string text) { return new TextBlock { Text = text, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Res("Muted"), Margin = new Thickness(0, 2, 0, 0) }; }
-        public static TextBlock Label(string text) { return new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Pal.B("#A98BE0"), Margin = new Thickness(0, 0, 0, 8) }; }
+        // v1.1 (the calm Hallow Hub look): section labels small, uppercase, semibold, muted
+        public static TextBlock Label(string text) { return new TextBlock { Text = text.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Res("Muted"), Margin = new Thickness(0, 0, 0, 8) }; }
         public static Button Btn(string label, string tip, Action click) { var b = new Button { Content = label, Style = St("Btn"), ToolTip = tip }; if (click != null) b.Click += (s, e) => click(); return b; }
-        public static Button IconBtn(string label, string tip, Action click) { var b = Btn(label, tip ?? label, click); b.Tag = "icon"; b.Padding = new Thickness(9, 7, 9, 7); return b; }
-        public static Border Card(UIElement child) { return new Border { Background = Res("Panel"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 14, 18, 16), Margin = new Thickness(0, 0, 0, 12), Child = child }; }
+        // quiet secondary actions: no fill or line until hovered
+        public static Button Ghost(string label, string tip, Action click) { var b = Btn(label, tip, click); b.Style = St("Ghost"); return b; }
+        public static Button IconBtn(string label, string tip, Action click) { var b = Ghost(label, tip ?? label, click); b.Tag = "icon"; b.Padding = new Thickness(9, 8, 9, 8); System.Windows.Automation.AutomationProperties.SetName(b, tip ?? label); return b; }
+        // the one main action (accent) and destructive ones (red, both looks)
+        public static Button Primary(string label, Action click) { var b = Btn(label, null, click); b.Style = St("Accent"); b.Padding = new Thickness(16, 8, 16, 8); return b; }
+        public static Button Danger(string label, Action click) { var b = Btn(label, null, click); b.Style = St("Danger"); b.Padding = new Thickness(16, 8, 16, 8); return b; }
+        public static Border Card(UIElement child) { return new Border { Background = Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 14, 18, 16), Margin = new Thickness(0, 0, 0, 12), Child = child }; }
         public static CheckBox Switch(string text, bool on, Action<bool> changed)
         {
             var c = new CheckBox { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Style = St("Switch"), Margin = new Thickness(0, 4, 0, 4) };
