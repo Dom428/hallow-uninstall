@@ -1,0 +1,5 @@
+# build output
+HallowUninstall.exe
+tests/UninstallTests.exe
+snaps/
+package/HallowUninstall.exe

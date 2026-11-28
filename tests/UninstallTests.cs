@@ -1,0 +1,635 @@
+// Hallow Uninstall tests. Strict rules: NOTHING on this PC is uninstalled, deleted, disabled or written. Every test runs on a FAKE
+// world (registry, disk, services, tasks, packages are lists in memory / in <test dir>\fake-world.json); HALLOW_UNINSTALL_TESTDIR =
+// %TEMP%\HallowUninstallTest<pid>, so the app's own files (history, backups, plans, status.json) go there too. The real layers refuse
+// to exist in test mode, and the elevated helper is only started WITHOUT an admin prompt (test mode). The test folder is removed file by
+// file at the end (never a recursive delete).
+//   tests\UninstallTests.exe
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace HallowUninstall.Tests
+{
+    public static class Run
+    {
+        static int pass, fail;
+        static void Ok(bool c, string name) { if (c) { pass++; Console.WriteLine("ok   " + name); } else { fail++; Console.WriteLine("FAIL " + name); } }
+        static string Dir;
+
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            // the test-mode helper is this exe started again with --helper (no admin prompt)
+            if (args.Contains("--helper")) return Program.Main(args);
+            Dir = Path.Combine(Path.GetTempPath(), "HallowUninstallTest" + Process.GetCurrentProcess().Id);
+            Environment.SetEnvironmentVariable("HALLOW_UNINSTALL_TESTDIR", Dir);
+            Environment.SetEnvironmentVariable("HALLOW_SYSTEM_LIGHT", "0");
+            Directory.CreateDirectory(Dir);
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Program.LoadTheme(app);
+            try
+            {
+                Ok(Paths.TestMode && Paths.Dir == Dir && PathX.Inside(Paths.Backups, Dir), "test mode is on (data, backups, plans in the temp folder)");
+                Safety_();
+                UninstallKeys();
+                StoreAndLastUsed();
+                Commands();
+                OrphansBlueStacks();
+                OrphanPrecision();
+                LeftoversGlimmer();
+                LeftoverPrecision();
+                AntiCheatRule();
+                PlanOrder();
+                ExecutorOnFakes();
+                RegRoundTrip();
+                HistoryAndUndo();
+                HelperProtocol();
+                UiFlow();
+                PipeAndStatus();
+            }
+            catch (Exception e) { fail++; Console.WriteLine("FAIL exception: " + e); }
+            Family.Stopping = true;
+            Cleanup();
+            Console.WriteLine();
+            Console.WriteLine(pass + " passed, " + fail + " failed");
+            return fail == 0 ? 0 : 1;
+        }
+
+        static void Cleanup()
+        {
+            try
+            {
+                var root = Path.GetFullPath(Dir);
+                if (!Path.GetFileName(root).StartsWith("HallowUninstallTest") || !PathX.Inside(root, Path.GetTempPath())) return;
+                foreach (var f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) if (PathX.Inside(f, root)) try { File.Delete(f); } catch { }
+                foreach (var d in Directory.GetDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length)) if (PathX.Inside(d, root)) try { Directory.Delete(d, false); } catch { }
+                Directory.Delete(root, false);
+            }
+            catch { }
+        }
+        static bool Pump(Func<bool> until, int ms)
+        {
+            var sw = Stopwatch.StartNew();
+            while (!until() && sw.ElapsedMilliseconds < ms)
+            {
+                var f = new DispatcherFrame();
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => f.Continue = false));
+                Dispatcher.PushFrame(f); Thread.Sleep(10);
+            }
+            return until();
+        }
+        static Layers L(FakeWorld w) { return FakeLayers.Make(w); }
+        static Finding Find(IEnumerable<Finding> l, FindKind k, string target) { return l.FirstOrDefault(f => f.Kind == k && string.Equals(PathX.Norm(f.Target), PathX.Norm(target), StringComparison.OrdinalIgnoreCase)); }
+
+        // ================================================================ safety basics
+        static void Safety_()
+        {
+            bool threw = false; try { RealLayers.Make(); } catch (InvalidOperationException) { threw = true; }
+            Ok(threw, "real layers refuse to exist in test mode");
+            threw = false; try { new ElevatedLauncher().Run("x.exe", "p", "s"); } catch (InvalidOperationException) { threw = true; }
+            Ok(threw, "the admin-prompt launcher refuses in test mode (never asks for UAC)");
+            var e = EnvPaths.Fake();
+            foreach (var p in new[] { @"C:\Windows", @"C:\Windows\System32\drivers", @"C:\", @"C:\Program Files", @"C:\Program Files (x86)", @"C:\ProgramData", @"C:\Users", @"C:\Users\you",
+                @"C:\Users\you\AppData\Local", @"C:\Users\you\AppData\Roaming", @"C:\Users\you\AppData\Local\Programs", @"C:\Program Files\Common Files", @"C:\Program Files\Common Files\Vendor",
+                @"C:\Program Files\WindowsApps\Foo_1.0", @"C:\ProgramData\Microsoft\Windows", @"C:\Users\you\AppData\Local\Microsoft\Edge", @"C:\Program Files\X\..\..\Windows", @"relative\path", @"C:\Program Files\*",
+                @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs", @"C:\Users\you\Desktop", @"C:\Users\you\AppData\Local\HallowUninstall\backups" })
+                Ok(Safety.CheckPath(p, e) != null, "path refused: " + p);
+            foreach (var p in new[] { @"C:\Program Files\BlueStacks_nxt", @"C:\ProgramData\BlueStacks_nxt", @"C:\Users\you\AppData\Roaming\Glimmer Photo", @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Glimmer Photo", @"D:\Games\Old" })
+                Ok(Safety.CheckPath(p, e) == null, "path allowed: " + p);
+            foreach (var k in new[] { @"HKLM\SOFTWARE", @"HKLM\SOFTWARE\Microsoft", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", @"HKCU\Software\Classes\foo", @"HKLM\SOFTWARE\WOW6432Node", @"HKLM\SYSTEM\CurrentControlSet\Services\x", @"HKLM\SOFTWARE\Policies\X", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall" })
+                Ok(Safety.CheckKey(k) != null, "key refused: " + k);
+            foreach (var k in new[] { @"HKCU\Software\Glimmer Labs", @"HKLM\SOFTWARE\WOW6432Node\Glimmer Labs\Glimmer Photo", Safety.UninstallKey64 + @"\GlimmerPhoto" })
+                Ok(Safety.CheckKey(k) == null, "key allowed: " + k);
+            Ok(Safety.CheckValue(Safety.RunKeys[0], "X") == null && Safety.CheckValue(@"HKCU\Software\Foo", "X") != null, "only Run / RunOnce values may be removed");
+            Ok(Safety.CheckTask(@"\Microsoft\Windows\Defrag\ScheduledDefrag") != null && Safety.CheckTask(@"\Vendor Updater") == null, "Windows' own tasks are never offered");
+            var fs = new FakeFs(new FakeWorld());
+            var w = new FakeWorld(); w.AddFile(@"C:\Windows\System32\drivers\disk.sys", 1);
+            Ok(Safety.CheckService(new ServiceInfo { Name = "disk", ImagePath = @"System32\drivers\disk.sys", Type = 1 }, e, new FakeFs(w)) != null, "a driver whose file is in Windows (and there) is never offered");
+            Ok(Safety.CheckService(new ServiceInfo { Name = "gone", ImagePath = @"System32\drivers\gone.sys", Type = 1 }, e, fs) == null, "a driver whose Windows file is missing may be offered");
+            var crash = Crash.NoPaths("Access to C:\\Program Files\\BlueStacks_nxt\\x.sys denied\nkey HKLM\\SOFTWARE\\Glimmer Labs\n\\\\server\\share\\f\nat \\??\\C:\\x");
+            Ok(!crash.Contains("BlueStacks") && !crash.Contains("Glimmer") && !crash.Contains("server") && crash.Contains("<path>") && crash.Contains("<key>"), "crash reports scrub paths and registry keys");
+        }
+
+        // ================================================================ Uninstall-key parsing
+        static void UninstallKeys()
+        {
+            var w = new FakeWorld();
+            w.AddApp("HKLM", "App64", "App Sixty-Four", "Vendor A", "1.0", @"C:\Program Files\App64", "\"C:\\Program Files\\App64\\uninstall.exe\" /x", 2048, "20250102");
+            w.AddApp("HKLM32", "App32", "App Thirty-Two", "Vendor B", "2.0", @"C:\Program Files (x86)\App32", @"C:\Program Files (x86)\App32\unins000.exe", 0, "2025-03-04");
+            w.AddApp("HKCU", "AppUser", "User App", "Vendor C", "3.0", @"C:\Users\you\AppData\Local\Programs\UserApp", @"C:\Users\you\AppData\Local\Programs\UserApp\Uninstall User App.exe --uninstall", 0, "bogus");
+            var msi = w.AddApp("HKLM", "{11111111-2222-3333-4444-555555555555}", "Msi App", "Vendor D", "4.0", null, "MsiExec.exe /I{11111111-2222-3333-4444-555555555555}", 100, null);
+            w.SetValue(msi, "WindowsInstaller", RegValue.D(1));
+            var msi2 = w.AddApp("HKLM32", "MsiByString", "Msi By String", "Vendor D", "1", null, "MsiExec.exe /X{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}", 0, null);
+            var q = w.AddApp("HKLM", "Quiet", "Quiet App", "Vendor E", "1", @"C:\Program Files\Quiet", "\"C:\\Program Files\\Quiet\\u.exe\"", 0, null);
+            w.SetValue(q, "QuietUninstallString", RegValue.S("\"C:\\Program Files\\Quiet\\u.exe\" /S"));
+            var nr = w.AddApp("HKLM", "NoRem", "No Remove App", "Vendor F", "1", null, "x.exe", 0, null); w.SetValue(nr, "NoRemove", RegValue.D(1));
+            w.AddApp("HKLM", "NoUninstall", "No Uninstall String", "Vendor F", "1", null, null, 0, null);
+            // odd ones Windows hides
+            w.AddKey(Safety.UninstallKey64 + @"\NoName");
+            var sc = w.AddApp("HKLM", "SysComp", "System Component", null, null, null, "x.exe", 0, null); w.SetValue(sc, "SystemComponent", RegValue.D(1));
+            var up = w.AddApp("HKLM", "Upd", "Some Update", null, null, null, "x.exe", 0, null); w.SetValue(up, "ParentKeyName", RegValue.S("Office"));
+            var rt = w.AddApp("HKLM", "Hotfix", "A Hotfix", null, null, null, "x.exe", 0, null); w.SetValue(rt, "ReleaseType", RegValue.S("Security Update"));
+            w.AddApp("HKLM", "KB5000001", "Update for Windows (KB5000001)", null, null, null, "x.exe", 0, null);
+            // the same product in both views
+            w.AddApp("HKLM", "Dup", "Dup App", "V", "1", @"C:\Program Files\Dup", "u.exe", 0, null);
+            w.AddApp("HKLM32", "Dup", "Dup App", "V", "1", @"C:\Program Files\Dup", "u.exe", 0, null);
+            // an expand string and a DWORD as text
+            var ex = w.AddApp("HKLM", "Exp", null, null, null, null, null, 0, null);
+            w.SetValue(ex, "DisplayName", RegValue.X("Expand Name")); w.SetValue(ex, "UninstallString", RegValue.X(@"%ProgramFiles%\Exp\u.exe")); w.SetValue(ex, "EstimatedSize", RegValue.S("10"));
+            var apps = Inventory.Win32(new FakeRegistry(w));
+            Func<string, InstalledApp> A = n => apps.FirstOrDefault(a => a.Name == n);
+            Ok(A("App Sixty-Four") != null && A("App Sixty-Four").Source == "HKLM 64-bit" && A("App Sixty-Four").SizeBytes == 2048 * 1024 && A("App Sixty-Four").Installed == new DateTime(2025, 1, 2), "64-bit entry: source, size (KB -> bytes), install date");
+            Ok(A("App Thirty-Two") != null && A("App Thirty-Two").Source == "HKLM 32-bit" && A("App Thirty-Two").Installed == new DateTime(2025, 3, 4) && A("App Thirty-Two").SizeBytes == -1, "32-bit (WOW6432Node) entry, yyyy-MM-dd date, unknown size");
+            Ok(A("User App") != null && A("User App").Source == "HKCU" && A("User App").Installed == null, "HKCU entry; a bogus date is unknown, not wrong");
+            Ok(A("Msi App") != null && A("Msi App").IsMsi && A("Msi App").ProductCode == "{11111111-2222-3333-4444-555555555555}", "MSI: WindowsInstaller + product-code key");
+            Ok(A("Msi By String") != null && A("Msi By String").IsMsi && A("Msi By String").ProductCode == "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}", "MSI: product code from MsiExec /X in the uninstall string");
+            Ok(A("Quiet App") != null && A("Quiet App").QuietUninstallString.EndsWith("/S"), "QuietUninstallString is read");
+            Ok(A("No Remove App").NoRemove && A("No Uninstall String").NoRemove, "NoRemove, and nothing to run = can't be removed here");
+            Ok(A("System Component") == null && A("Some Update") == null && A("A Hotfix") == null && A("Update for Windows (KB5000001)") == null && !apps.Any(a => a.Id.EndsWith("NoName")), "hidden like Windows does: no name, SystemComponent, ParentKeyName, updates, KB entries");
+            Ok(apps.Count(a => a.Name == "Dup App") == 1, "the same product listed in both views shows once");
+            Ok(A("Expand Name") != null && A("Expand Name").SizeBytes == 10 * 1024, "REG_EXPAND_SZ name and a size written as text");
+            var env = EnvPaths.Fake();
+            var specMsi = AppUninstaller.Spec(A("Msi App"), true, env);
+            Ok(specMsi.Exe.EndsWith("msiexec.exe") && specMsi.Args == "/x {11111111-2222-3333-4444-555555555555} /qb /norestart", "MSI uninstall = msiexec /x <code> (silent adds /qb /norestart)");
+            Ok(AppUninstaller.Spec(A("Msi App"), false, env).Args == "/x {11111111-2222-3333-4444-555555555555}", "MSI not silent: plain /x");
+            var s1 = AppUninstaller.Spec(A("Quiet App"), false, env); var s2 = AppUninstaller.Spec(A("Quiet App"), true, env);
+            Ok(s1.Args == "" && s2.Args == "/S" && s1.Exe == @"C:\Program Files\Quiet\u.exe" && s1.ShellExecute, "QuietUninstallString only when Silent is ticked");
+            var s3 = AppUninstaller.Spec(A("User App"), false, env);
+            Ok(s3.Exe == @"C:\Users\you\AppData\Local\Programs\UserApp\Uninstall User App.exe" && s3.Args == "--uninstall", "an unquoted uninstaller path with spaces is split right");
+            Ok(AppUninstaller.Spec(A("Expand Name"), false, env).Exe == @"C:\Program Files\Exp\u.exe", "%ProgramFiles% in the uninstall string is expanded");
+            Ok(s3.WaitDirs.Contains(env.Temp), "it also waits for helpers the uninstaller starts from %TEMP% (NSIS / Inno)");
+        }
+
+        static void StoreAndLastUsed()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true);
+            var calc = apps.FirstOrDefault(a => a.IsStore && a.Name == "Windows Calculator");
+            Ok(calc != null && !calc.NoRemove && calc.Publisher == "Microsoft Corporation", "Store app: name prettified, publisher from CN=");
+            Ok(apps.Any(a => a.Name == "Spotify Music" && a.IsStore), "Store app: display name kept when known");
+            Ok(apps.Any(a => a.IsStore && a.IsSystemPackage && a.NoRemove), "a System package is listed as part of Windows and can't be removed");
+            Ok(!apps.Any(a => a.Name.Contains("VCLibs")), "frameworks are not listed");
+            Ok(calc != null && calc.LastUsed.HasValue && calc.LastUsed.Value.Date == Demo.Today.AddDays(-3).Date, "Store app last used from UserAssist (AppUserModelID)");
+            var steam = apps.First(a => a.Name == "Steam");
+            Ok(steam.LastUsed.HasValue && steam.LastUsed.Value.Date == Demo.Today.Date, "desktop app last used from UserAssist (its exe in its folder)");
+            var disc = apps.First(a => a.Name == "Discord");
+            Ok(!disc.LastUsed.HasValue, "launches of an updater / uninstaller don't count as use");
+            var one = RealPackages.Parse("{\"Name\":\"A.B\",\"PackageFullName\":\"A.B_1.0_x64__x\",\"PackageFamilyName\":\"A.B_x\",\"Publisher\":\"CN=A\",\"Ver\":\"1.0\",\"InstallLocation\":\"C:\\\\x\",\"IsFramework\":false,\"IsResourcePackage\":false,\"NonRemovable\":false,\"Sig\":\"Store\"}");
+            var many = RealPackages.Parse("[{\"Name\":\"A\",\"PackageFullName\":\"A_1\",\"IsFramework\":true},{\"Name\":\"B\",\"PackageFullName\":\"B_1\",\"Sig\":\"System\"}]");
+            Ok(one.Count == 1 && one[0].FullName == "A.B_1.0_x64__x" && one[0].Version == "1.0" && one[0].SignatureKind == "Store" && many.Count == 2 && many[0].IsFramework && many[1].SignatureKind == "System", "Get-AppxPackage JSON (one object or an array) is parsed");
+            Ok(RealPackages.Parse("").Count == 0 && RealPackages.Parse(null).Count == 0, "no output = no packages");
+            Ok(Inventory.Rot13("Uryyb") == "Hello", "UserAssist ROT13");
+        }
+
+        static void Commands()
+        {
+            var e = EnvPaths.Fake(); string exe, args;
+            PathX.SplitCommand("\"C:\\Program Files\\X\\unins000.exe\" /SILENT", out exe, out args); Ok(exe == @"C:\Program Files\X\unins000.exe" && args == "/SILENT", "quoted command");
+            PathX.SplitCommand(@"C:\Program Files\X Y\u.exe -a -b", out exe, out args); Ok(exe == @"C:\Program Files\X Y\u.exe" && args == "-a -b", "unquoted path with spaces");
+            Ok(PathX.ImageFile(@"\??\C:\Program Files\BlueStacks_nxt\BstkDrv_nxt.sys", e) == @"C:\Program Files\BlueStacks_nxt\BstkDrv_nxt.sys", @"driver ImagePath \??\ with spaces (BlueStacks)");
+            Ok(PathX.ImageFile(@"\SystemRoot\System32\drivers\x.sys", e) == @"C:\Windows\System32\drivers\x.sys", @"\SystemRoot\ ImagePath");
+            Ok(PathX.ImageFile(@"System32\drivers\x.sys", e) == @"C:\Windows\System32\drivers\x.sys", "System32-relative ImagePath");
+            Ok(PathX.ImageFile("\"C:\\Program Files\\V\\svc.exe\" -k run", e) == @"C:\Program Files\V\svc.exe", "service ImagePath with arguments");
+            Ok(PathX.ImageFile(@"%SystemRoot%\system32\svchost.exe -k netsvcs", e) == @"C:\Windows\system32\svchost.exe", "%SystemRoot% expanded");
+            Ok(PathX.TargetFile(@"rundll32.exe C:\Program Files\V\x.dll,Start", e) == @"C:\Program Files\V\x.dll", "rundll32: the dll is the target");
+            Ok(PathX.TargetFile("cmd.exe /c start", e) == null, "a bare program name can't be judged (skipped)");
+            Ok(Names.Core("BlueStacks 5 (64-bit) v5.21.0") == "bluestacks" && Names.PublisherCore("Glimmer Labs Ltd") == "glimmerlabs" && Names.PublisherCore("CN=Contoso, Inc., O=Contoso") == "contoso", "name / publisher cores");
+            Ok(Names.Compare("Google", "Go") == Names.Fit.None && Names.Compare("Steam", "Steam") == Names.Fit.Exact && Names.Compare("Glimmer Photo", "Glimmer Photo 4") == Names.Fit.Exact && Names.Compare("Razer", "Razer Synapse 3") == Names.Fit.Close && Names.Compare("ab", "abc") == Names.Fit.None, "folder / app name fit is conservative (short names never fuzzy)");
+        }
+
+        // ================================================================ orphans
+        static void OrphansBlueStacks()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true); var r = Scanner.Orphans(l, apps);
+            var folder = Find(r.Items, FindKind.Folder, @"C:\Program Files\BlueStacks_nxt");
+            Ok(folder != null && folder.Confidence == Conf.High && folder.Reason.Contains("no installed app"), "BlueStacks-like: its folder with no app is a high-confidence orphan");
+            var drv = Find(r.Items, FindKind.Driver, "BlueStacksDrv_nxt");
+            Ok(drv != null && drv.Confidence == Conf.High && drv.Reason.Contains("folder has no installed app") && drv.Reason.Contains("every start"), "BlueStacks-like: its kernel driver is a high-confidence orphan that loads at every start");
+            Ok(Find(r.Items, FindKind.Service, "BlueStacksServices") != null, "...and its service too");
+            var run = r.Items.FirstOrDefault(f => f.Kind == FindKind.Startup && f.ValueName == "BlueStacks Tray");
+            Ok(run != null && run.Confidence == Conf.High, "...and its startup entry (points into the orphan folder)");
+            var pd = Find(r.Items, FindKind.Folder, @"C:\ProgramData\BlueStacks_nxt");
+            Ok(pd != null && pd.Confidence == Conf.Medium, "its ProgramData folder: medium (data / licences)");
+            var vpn = Find(r.Items, FindKind.Service, "OldVpnSvc");
+            Ok(vpn != null && vpn.Confidence == Conf.Medium && vpn.Reason.StartsWith("its file is missing"), "a service whose file is gone: medium, 'its file is missing'");
+            Ok(r.Items.Any(f => f.Kind == FindKind.Task && f.Target == @"\NimbusVPN Updater" && f.Reason.StartsWith("its file is missing")), "a task pointing at a missing file");
+            Ok(!r.All.Any(f => f.Kind == FindKind.Task && f.Target.StartsWith(@"\Microsoft\")), "Windows' own tasks are never orphans");
+            Ok(r.Items.Any(f => f.Kind == FindKind.Startup && f.ValueName == "PhotoSyncHelper"), "a startup entry pointing at a missing file");
+            var empty = Find(r.Items, FindKind.Folder, @"C:\Program Files (x86)\Nimbus Old Tools");
+            Ok(empty != null && empty.Reason.Contains("empty"), "an empty folder with no app");
+            var vlcOld = Find(r.Items, FindKind.Folder, @"C:\Program Files\VideoLAN\VLC old plugins");
+            Ok(vlcOld != null && vlcOld.Confidence == Conf.Medium, "Vendor\\OldProduct next to an installed app of the vendor: medium");
+            Ok(Find(r.All, FindKind.Driver, "disk") == null, "Windows' own drivers are never orphans");
+            // and none of these
+            foreach (var p in new[] { @"C:\Program Files (x86)\Steam", @"C:\Program Files\Mozilla Firefox", @"C:\Program Files\Common Files", @"C:\Program Files\WindowsApps", @"C:\ProgramData\Microsoft", @"C:\Program Files\VideoLAN", @"C:\Program Files\VideoLAN\VLC", @"C:\Program Files\Glimmer Labs", @"C:\Program Files\PowerToys", @"C:\Program Files (x86)\Epic Games" })
+                Ok(Find(r.All, FindKind.Folder, p) == null, "not an orphan: " + p);
+            Ok(r.Items.All(f => f.Kind != FindKind.Folder || Safety.CheckPath(f.Target, l.Env) == null), "every orphan folder passes the safety rules");
+        }
+        static void OrphanPrecision()
+        {
+            var w = new FakeWorld();
+            w.AddDir(@"C:\Windows\System32\drivers");
+            w.AddApp("HKLM", "Razer", "Razer Synapse 3", "Razer Inc.", "3", @"C:\Program Files (x86)\Razer\Synapse3", "u.exe", 0, null); w.AddDir(@"C:\Program Files (x86)\Razer\Synapse3");
+            w.AddDir(@"C:\Program Files (x86)\Razer Chroma SDK"); w.AddFile(@"C:\Program Files (x86)\Razer Chroma SDK\x.exe", 1);   // name close to an installed app: kept
+            w.AddDir(@"C:\ProgramData\Razer"); w.AddFile(@"C:\ProgramData\Razer\log.txt", 1);                                         // publisher's data: kept
+            w.AddApp("HKLM", "Pkg", "Some Tool", "Contoso", "1", @"C:\Program Files\Some Tool", "u.exe", 0, null); w.AddDir(@"C:\Program Files\Some Tool\bin");
+            w.AddDir(@"D:\Games\Gone");                                                                                                // not one of the places looked at
+            w.Services.Add(new ServiceInfo { Name = "OnUnplugged", ImagePath = @"E:\Tools\svc.exe", Type = 16, Start = 3 });             // a drive that isn't connected: can't tell
+            w.Services.Add(new ServiceInfo { Name = "SharedSvc", ImagePath = @"C:\Windows\System32\svchost.exe -k x", ServiceDll = @"C:\Program Files\Some Tool\bin\svc.dll", Type = 32, Start = 3 });
+            w.AddFile(@"C:\Program Files\Some Tool\bin\svc.dll", 1);
+            // seen on a real PC: a vendor's product folder whose app entry has another name (and an unresolved MSI property as InstallLocation)
+            w.AddApp("HKLM", "HPPSDr", "HP PSDr NTService Component", "HP Inc.", "1", "[HP_PRINTSCAN_DIR]", "MsiExec.exe /X{12345678-1234-1234-1234-123456789012}", 0, null);
+            w.AddDir(@"C:\Program Files\HPPrintScanDoctor"); w.AddFile(@"C:\Program Files\HPPrintScanDoctor\HPPrintScanDoctorService.exe", 1);
+            w.Services.Add(new ServiceInfo { Name = "HPPrintScanDoctorService", ImagePath = "\"C:\\Program Files\\HPPrintScanDoctor\\HPPrintScanDoctorService.exe\"", Type = 16, Start = 2 });
+            w.AddDir(@"C:\Program Files\HPCleanup"); w.AddFile(@"C:\Program Files\HPCleanup\x.exe", 1);   // "HP" + capital: the vendor's
+            w.AddDir(@"C:\Program Files\Hpricot"); w.AddFile(@"C:\Program Files\Hpricot\x.exe", 1);       // not "HP" + capital: not the vendor's
+            //  ...a game's service in ProgramData\Vendor\Game while the game is installed under its studio's name
+            w.AddApp("HKLM", "Shooter", "Call of Shooting®", "Some Studio", "1", null, "\"C:\\Launcher\\launcher.exe\" --uninstall", 0, null);
+            w.AddDir(@"C:\ProgramData\BigPublisher\Call of Shooting"); w.AddFile(@"C:\ProgramData\BigPublisher\Call of Shooting\Broker.exe", 1);
+            w.Services.Add(new ServiceInfo { Name = "COS.Broker", ImagePath = "\"C:\\ProgramData\\BigPublisher\\Call of Shooting\\Broker.exe\"", Type = 16, Start = 3 });
+            //  ...a vendor folder named with the start of the publisher's name
+            w.AddApp("HKLM", "Armoury", "Armoury Thing", "ASUSTeK COMPUTER INC.", "1", @"C:\Program Files\ASUS\ArmouryDevice", "u.exe", 0, null);
+            w.AddDir(@"C:\Program Files (x86)\ASUS\Shared"); w.AddFile(@"C:\Program Files (x86)\ASUS\Shared\x.txt", 1);
+            var l = L(w); var r = Scanner.Orphans(l, Inventory.All(l, true));
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\HPPrintScanDoctor") == null && Find(r.All, FindKind.Service, "HPPrintScanDoctorService") == null && Find(r.All, FindKind.Folder, @"C:\Program Files\HPCleanup") == null, "'HP...' product folders (and their services) while HP has apps installed: not orphans");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Hpricot") != null, "...but a folder merely starting with the letters 'hp' still is");
+            Ok(Find(r.All, FindKind.Folder, @"C:\ProgramData\BigPublisher") == null && Find(r.All, FindKind.Service, "COS.Broker") == null, "a vendor folder holding an installed game's folder (and its service): not orphans");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files (x86)\ASUS") == null, "a folder named with the start of an installed app's publisher (ASUS / ASUSTeK) is the vendor's");
+            Ok(Inventory.All(l, true).First(a => a.Name.StartsWith("HP PSDr")).InstallLocation == "[HP_PRINTSCAN_DIR]" && Inventory.All(l, true).First(a => a.Name.StartsWith("HP PSDr")).Folders(l.Env).Count == 0, "an unresolved MSI property as InstallLocation is ignored");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files (x86)\Razer Chroma SDK") == null && Find(r.All, FindKind.Folder, @"C:\ProgramData\Razer") == null, "folders named like an installed app / its publisher are not orphans");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Some Tool\bin") == null, "an app's own sub-folder is never an orphan");
+            Ok(Find(r.All, FindKind.Service, "OnUnplugged") == null, "a service on a drive that isn't connected is not called missing");
+            Ok(Find(r.All, FindKind.Service, "SharedSvc") == null, "a svchost service whose ServiceDll exists in an installed app's folder is fine");
+            Ok(r.Items.Count == 1, "nothing else is reported (" + string.Join(", ", r.Items.Select(f => f.Target)) + ")");
+        }
+
+        // ================================================================ leftovers
+        static ScanResult GlimmerLeftovers(out FakeWorld w, out Layers l)
+        {
+            w = Demo.Build(); l = L(w);
+            var apps = Inventory.All(l, true); var g = apps.First(a => a.Id == Demo.GlimmerKey);
+            AppUninstaller.Run(l, g, false, null);
+            Ok(!AppUninstaller.StillInstalled(l, g), "the (fake) uninstaller ran and Windows no longer lists the app");
+            return Scanner.Leftovers(l, g, Inventory.All(l, true));
+        }
+        static void LeftoversGlimmer()
+        {
+            FakeWorld w; Layers l; var r = GlimmerLeftovers(out w, out l);
+            Ok(w.Ran.Any(x => x.Contains(@"Glimmer Photo\unins000.exe")), "its own uninstaller was run");
+            Func<FindKind, string, Conf?> c = (k, t) => { var f = Find(r.All, k, t); return f == null ? (Conf?)null : f.Confidence; };
+            Ok(c(FindKind.Folder, @"C:\Program Files\Glimmer Labs\Glimmer Photo") == Conf.High, "its install folder: high");
+            Ok(c(FindKind.Folder, @"C:\Users\you\AppData\Roaming\Glimmer Photo") == Conf.High, "AppData folder named after it: high");
+            Ok(c(FindKind.Folder, @"C:\ProgramData\Glimmer Photo") == Conf.High, "ProgramData folder named after it: high");
+            Ok(c(FindKind.Folder, @"C:\Users\you\AppData\Local\Glimmer Labs\Glimmer Photo") == Conf.High, "Publisher\\App in LocalAppData: high");
+            Ok(c(FindKind.Folder, @"C:\Users\you\AppData\Local\Glimmer Labs") == Conf.Medium, "the publisher's folder itself: medium only");
+            Ok(c(FindKind.Folder, @"C:\Users\you\Documents\Glimmer Photo") == Conf.Medium, "a Documents folder (may hold your files): medium only");
+            Ok(c(FindKind.Key, @"HKCU\Software\Glimmer Labs\Glimmer Photo") == Conf.High && c(FindKind.Key, @"HKLM\SOFTWARE\Glimmer Labs\Glimmer Photo") == Conf.High, "Software\\Publisher\\App keys (HKCU and HKLM): high");
+            Ok(c(FindKind.Key, @"HKLM\SOFTWARE\GlimmerPhotoShared") == Conf.Medium, "a key whose name only starts like it: medium");
+            Ok(c(FindKind.Service, "GlimmerUpdateSvc") == Conf.High && c(FindKind.Task, @"\Glimmer Photo Update") == Conf.High, "its service and task (files in its folder): high");
+            Ok(r.Items.Any(f => f.Kind == FindKind.Startup && f.ValueName == "Glimmer Tray" && f.Confidence == Conf.High), "its startup entry: high");
+            Ok(c(FindKind.Folder, @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Glimmer Photo") == Conf.High, "its Start menu folder (all its shortcuts point into it): high");
+            Ok(c(FindKind.Shortcut, @"C:\Users\Public\Desktop\Glimmer Photo 4.lnk") == Conf.High, "its desktop shortcut: high");
+            Ok(r.Items.Where(f => f.Ticked).All(f => f.Confidence == Conf.High) && r.Items.Where(f => f.Confidence == Conf.High).All(f => f.Ticked), "exactly the high-confidence ones are ticked");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Common Files\Glimmer Labs") == null, "never Common Files\\Publisher");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Users\you\AppData\Local\Microsoft\Glimmer Photo") == null, "never inside a Microsoft folder");
+            Ok(!r.All.Any(f => (f.Kind == FindKind.Folder || f.Kind == FindKind.Shortcut) && (PathX.SameOrInside(f.Target, @"C:\Windows") || Safety.CheckPath(f.Target, l.Env) != null)), "nothing under Windows or a shared root");
+            Ok(!r.All.Any(f => f.Kind == FindKind.Key && Safety.CheckKey(f.Target) != null), "every key passes the key rules");
+            Ok(!r.All.Any(f => f.Target.IndexOf("Steam", StringComparison.OrdinalIgnoreCase) >= 0 || f.Target.IndexOf("BlueStacks", StringComparison.OrdinalIgnoreCase) >= 0 || f.Target.IndexOf("VideoLAN", StringComparison.OrdinalIgnoreCase) >= 0), "nothing of other apps or of unrelated orphans");
+        }
+        static FakeWorld ContosoWorld()
+        {
+            var w = new FakeWorld();
+            foreach (var d in new[] { @"C:\Windows\System32", @"C:\Program Files\Common Files", @"C:\Users\you\Documents", @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs" }) w.AddDir(d);
+            w.AddApp("HKLM", "CPaint", "Contoso Paint", "Contoso Ltd", "2", @"C:\Program Files\Contoso\Paint", "\"C:\\Program Files\\Contoso\\Paint\\u.exe\"", 0, null);
+            w.AddApp("HKLM", "CDraw", "Contoso Draw", "Contoso Ltd", "5", @"C:\Program Files\Contoso\Draw", "\"C:\\Program Files\\Contoso\\Draw\\u.exe\"", 0, null);
+            foreach (var d in new[] { @"C:\Program Files\Contoso\Paint", @"C:\Program Files\Contoso\Draw", @"C:\Users\you\AppData\Roaming\Contoso\Paint", @"C:\Users\you\AppData\Roaming\Contoso\Contoso Draw", @"C:\Users\you\AppData\Roaming\Contoso Paint", @"C:\Program Files\Common Files\Contoso Paint" }) w.AddDir(d);
+            w.SetValue(@"HKCU\Software\Contoso\Contoso Paint", "x", RegValue.S("1")); w.SetValue(@"HKCU\Software\Contoso\Contoso Draw", "x", RegValue.S("1"));
+            w.SetValue(@"HKCU\Software\Microsoft\Contoso Paint", "x", RegValue.S("1"));
+            return w;
+        }
+        static void LeftoverPrecision()
+        {
+            var w = ContosoWorld();
+            w.AddApp("HKLM", "Go", "Go", "Go Authors", "1", null, "u.exe", 0, null); w.AddDir(@"C:\Users\you\AppData\Roaming\Google"); w.SetValue(@"HKCU\Software\Google", "x", RegValue.S("1"));
+            var l = L(w); var apps = Inventory.All(l, true);
+            Func<string, ScanResult> scan = id => Scanner.Leftovers(l, apps.First(a => a.Id.EndsWith("\\" + id)), apps);
+            var r = scan("CPaint");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Contoso\Paint") != null && Find(r.All, FindKind.Folder, @"C:\Users\you\AppData\Roaming\Contoso Paint") != null, "same-publisher case: its own folders are found");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Contoso") == null && Find(r.All, FindKind.Folder, @"C:\Users\you\AppData\Roaming\Contoso") == null, "the shared publisher folder is not offered while another of its apps is installed");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Contoso\Draw") == null && Find(r.All, FindKind.Folder, @"C:\Users\you\AppData\Roaming\Contoso\Contoso Draw") == null, "the other app's folders are never offered");
+            Ok(Find(r.All, FindKind.Key, @"HKCU\Software\Contoso\Contoso Paint") != null && Find(r.All, FindKind.Key, @"HKCU\Software\Contoso\Contoso Draw") == null && Find(r.All, FindKind.Key, @"HKCU\Software\Contoso") == null, "keys: its own only, not the other app's nor the shared publisher key");
+            Ok(Find(r.All, FindKind.Key, @"HKCU\Software\Microsoft\Contoso Paint") == null, "never under Software\\Microsoft");
+            Ok(Find(r.All, FindKind.Folder, @"C:\Program Files\Common Files\Contoso Paint") == null, "never in Common Files, even named exactly like it");
+            Ok(scan("Go").All.All(f => f.Target.IndexOf("Google", StringComparison.OrdinalIgnoreCase) < 0), "a short app name ('Go') never matches 'Google'");
+            // badly written entries, each next to the Contoso apps
+            var w2 = ContosoWorld();
+            w2.AddApp("HKLM", "Bad1", "Bad Root", "Nobody", "1", @"C:\Program Files", "u.exe", 0, null);
+            w2.AddApp("HKLM", "Bad2", "Bad Windows", "Nobody", "1", @"C:\Windows\System32", @"C:\Windows\System32\u.exe", 0, null);
+            w2.AddApp("HKLM", "Wrap", "Wrapper", "Nobody", "1", @"C:\Program Files\Contoso", "u.exe", 0, null);
+            w2.AddDir(@"C:\Program Files\Microsoft"); w2.AddApp("HKLM", "MsExact", "Microsoft Thing", "Microsoft", "1", @"C:\Program Files\Microsoft", "u.exe", 0, null);
+            w2.AddDir(@"C:\Program Files\Intel\Old Tool"); w2.AddApp("HKLM", "IntelOld", "Old Tool", "Intel", "1", null, "\"C:\\Program Files\\Intel\\Old Tool\\u.exe\"", 0, null);
+            w2.AddDir(@"C:\Program Files\Intel\Exact Tool"); w2.AddApp("HKLM", "IntelEx", "Exact Tool", "Intel", "1", @"C:\Program Files\Intel\Exact Tool", "u.exe", 0, null);
+            var l2 = L(w2); var apps2 = Inventory.All(l2, true);
+            Func<string, ScanResult> scan2 = id => Scanner.Leftovers(l2, apps2.First(a => a.Id.EndsWith("\\" + id)), apps2);
+            Ok(scan2("Bad1").All.All(f => f.Kind != FindKind.Folder), "an entry whose InstallLocation is Program Files itself: no folder offered");
+            Ok(scan2("Bad2").All.All(f => f.Kind != FindKind.Folder || !PathX.SameOrInside(f.Target, @"C:\Windows")), "an entry pointing into Windows: nothing in Windows offered");
+            Ok(Find(scan2("Wrap").All, FindKind.Folder, @"C:\Program Files\Contoso") == null, "a folder that holds other installed apps is never offered");
+            Ok(Find(scan2("MsExact").All, FindKind.Folder, @"C:\Program Files\Microsoft") == null, "a shared vendor folder itself is never offered, even as the exact InstallLocation");
+            Ok(Find(scan2("IntelOld").All, FindKind.Folder, @"C:\Program Files\Intel\Old Tool") == null, "inside a shared vendor folder: not from a guess (the uninstaller's folder)...");
+            Ok(Find(scan2("IntelEx").All, FindKind.Folder, @"C:\Program Files\Intel\Exact Tool") != null, "...only when it is exactly the app's InstallLocation");
+        }
+
+        // ================================================================ anti-cheat
+        static void AntiCheatRule()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true); var r = Scanner.Orphans(l, apps);
+            Ok(!r.Items.Any(f => f.Target == "EasyAntiCheat" || f.Target == "vgk" || f.Title == "EasyAntiCheat" || f.Title == "Riot Vanguard"), "anti-cheat is never among the normal orphans");
+            Ok(r.AntiCheatProtected >= 4 && !r.Advanced.Any(f => f.Target == "vgk" || f.Target == "EasyAntiCheat"), "EasyAntiCheat (a launcher is installed) and Vanguard (Riot is installed) are protected - not offered at all");
+            var mh = r.Advanced.FirstOrDefault(f => f.Target == "mhyprot3");
+            Ok(mh != null && mh.AntiCheat != null && !mh.Ticked && mh.Reason.Contains("anti-cheat"), "an anti-cheat whose game is gone: only under Advanced, labelled, never ticked");
+            // take the launchers and Riot away: now EAC and Vanguard count as 'game gone' -> Advanced, still never in Items
+            var keep = apps.Where(a => !System.Text.RegularExpressions.Regex.IsMatch(a.Name, AntiCheat.Launchers + "|riot", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
+            var r2 = Scanner.Orphans(l, keep);
+            Ok(r2.Advanced.Any(f => f.Target == "vgk" && f.AntiCheat == "Riot Vanguard") && r2.Advanced.Any(f => f.Target == "EasyAntiCheat") && !r2.Items.Any(f => f.AntiCheat != null), "with the game and launchers gone they move to Advanced (unticked), never to the main list");
+            // a game folder that carries EasyAntiCheat keeps the shared service protected even without a launcher
+            var w2 = new FakeWorld(); w2.AddDir(@"C:\Program Files (x86)\EasyAntiCheat"); w2.AddFile(@"C:\Program Files (x86)\EasyAntiCheat\EasyAntiCheat.exe", 1);
+            w2.Services.Add(new ServiceInfo { Name = "EasyAntiCheat", ImagePath = "\"C:\\Program Files (x86)\\EasyAntiCheat\\EasyAntiCheat.exe\"", Type = 16, Start = 3 });
+            w2.AddApp("HKLM", "Game", "Some Game", "Studio", "1", @"D:\Games\Some Game", "u.exe", 0, null); w2.AddDir(@"D:\Games\Some Game\EasyAntiCheat");
+            var l2 = L(w2); var r3 = Scanner.Orphans(l2, Inventory.All(l2, true));
+            Ok(r3.Advanced.Count == 0 && r3.Items.Count == 0 && r3.AntiCheatProtected == 2, "a game with an EasyAntiCheat folder keeps EAC protected");
+            Ok(AntiCheat.ForService("BEDaisy", null, null).Name == "BattlEye" && AntiCheat.ForService("ACE-BASE", null, null) != null && AntiCheat.ForService("x", null, @"C:\Program Files\Denuvo Anti-Cheat\x.sys") != null && AntiCheat.ForService("vgc", null, null).Name == "Riot Vanguard" && AntiCheat.ForService("BlueStacksDrv_nxt", null, null) == null, "anti-cheat names: BattlEye, ACE, Denuvo, Vanguard (and not BlueStacks)");
+            // leftovers of a game: its anti-cheat service goes to Advanced, unticked
+            var w4 = new FakeWorld(); w4.AddApp("HKLM", "G", "Shooter X", "Studio", "1", @"C:\Games\Shooter X", "\"C:\\Games\\Shooter X\\u.exe\"", 0, null); w4.AddDir(@"C:\Games\Shooter X\BattlEye"); w4.AddFile(@"C:\Games\Shooter X\BattlEye\BEService.exe", 1);
+            w4.Services.Add(new ServiceInfo { Name = "BEService", ImagePath = "\"C:\\Games\\Shooter X\\BattlEye\\BEService.exe\"", Type = 16, Start = 3 });
+            var l4 = L(w4); var a4 = Inventory.All(l4, true); var g = a4[0];
+            var r4 = Scanner.Leftovers(l4, g, new List<InstalledApp>());
+            Ok(r4.Advanced.Any(f => f.Target == "BEService" && !f.Ticked && f.AntiCheat == "BattlEye") && !r4.Items.Any(f => f.Target == "BEService"), "a removed game's BattlEye service: Advanced only, never ticked");
+        }
+
+        // ================================================================ the removal plan
+        static List<Finding> SampleFindings()
+        {
+            return new List<Finding> {
+                new Finding { Kind = FindKind.Folder, Target = @"C:\Program Files\BlueStacks_nxt", Title = "BlueStacks_nxt" },
+                new Finding { Kind = FindKind.Folder, Target = @"C:\Program Files\BlueStacks_nxt\Engine", Title = "Engine" },   // inside the one above: goes with it
+                new Finding { Kind = FindKind.Driver, Target = "BlueStacksDrv_nxt", Image = @"\??\C:\Program Files\BlueStacks_nxt\BstkDrv_nxt.sys", Title = "BlueStacks Hypervisor" },
+                new Finding { Kind = FindKind.Service, Target = "BlueStacksServices", Image = "\"C:\\Program Files\\BlueStacks_nxt\\BlueStacksServices.exe\" -service", Title = "BlueStacks Services" },
+                new Finding { Kind = FindKind.Startup, Target = Safety.RunKeys[0], ValueName = "BlueStacks Tray", Title = "BlueStacks Tray" },
+                new Finding { Kind = FindKind.Key, Target = @"HKCU\Software\Glimmer Labs", Title = "Glimmer Labs" },
+                new Finding { Kind = FindKind.Key, Target = @"HKCU\Software\Glimmer Labs\Glimmer Photo", Title = "Glimmer Photo" },   // inside the one above
+                new Finding { Kind = FindKind.Key, Target = @"HKLM\SOFTWARE\Glimmer Labs\Glimmer Photo", Title = "Glimmer Photo" },
+                new Finding { Kind = FindKind.Task, Target = @"\Glimmer Photo Update", Title = "Glimmer Photo Update" },
+                new Finding { Kind = FindKind.Folder, Target = @"C:\Users\you\AppData\Roaming\Glimmer Photo", Title = "Glimmer Photo" },
+                new Finding { Kind = FindKind.Shortcut, Target = @"C:\Users\Public\Desktop\Glimmer Photo 4.lnk", Title = "Glimmer Photo 4" },
+            };
+        }
+        static void PlanOrder()
+        {
+            var env = EnvPaths.Fake();
+            var p = Planner.Build("Test", SampleFindings(), true, env, Paths.Backups);
+            var ops = p.Steps.Select(s => s.Op).ToList();
+            Func<string, string, int> idx = (op, t) => p.Steps.FindIndex(s => s.Op == op && s.Target == t);
+            Ok(ops[0] == Op.RestorePoint && p.Steps[0].Admin, "a restore point first (admin)");
+            Ok(idx(Op.ExportKey, @"HKLM\SYSTEM\CurrentControlSet\Services\BlueStacksDrv_nxt") < idx(Op.DisableService, "BlueStacksDrv_nxt") && idx(Op.DisableService, "BlueStacksDrv_nxt") < idx(Op.DeleteService, "BlueStacksDrv_nxt"), "a driver: its key backed up, then Disabled, then deleted");
+            Ok(p.Steps.Where(s => s.Op == Op.DisableService).All(d => p.Steps.Where(x => x.Op == Op.DeleteService).All(x => p.Steps.IndexOf(d) < p.Steps.IndexOf(x))), "every service is disabled before any is deleted");
+            Ok(p.Steps.Where(s => s.Op == Op.DeleteKey).All(d => idx(Op.ExportKey, d.Target) >= 0 && idx(Op.ExportKey, d.Target) < p.Steps.IndexOf(d)), "every key is exported to .reg before it's deleted");
+            Ok(p.Steps.Where(s => s.Op == Op.DeleteValue).All(d => p.Steps.Any(x => x.Op == Op.ExportValue && x.Target == d.Target && x.Name == d.Name && p.Steps.IndexOf(x) < p.Steps.IndexOf(d))), "every startup value is exported before it's deleted");
+            Ok(idx(Op.ExportTask, @"\Glimmer Photo Update") < idx(Op.DeleteTask, @"\Glimmer Photo Update"), "a task's XML is saved before it's deleted");
+            var firstBin = ops.IndexOf(Op.Recycle);
+            Ok(firstBin > ops.LastIndexOf(Op.DeleteKey) && ops.Skip(firstBin).All(o => o == Op.Recycle), "files and folders last - to the Recycle Bin (no permanent delete step exists)");
+            Ok(!p.Steps.Any(s => s.Target == @"C:\Program Files\BlueStacks_nxt\Engine") && !p.Steps.Any(s => s.Target == @"HKCU\Software\Glimmer Labs\Glimmer Photo"), "a folder / key inside another chosen one goes with its parent");
+            Ok(p.Steps.Where(s => s.Op == Op.Recycle && s.Target.StartsWith(@"C:\Users\you\")).All(s => !s.Admin) && p.Steps.Where(s => s.Op == Op.Recycle && s.Target.StartsWith(@"C:\Program Files")).All(s => s.Admin), "your own folders as you; Program Files through the helper");
+            Ok(p.Steps.Where(s => s.Target.StartsWith(@"HKCU\")).All(s => !s.Admin) && p.Steps.Where(s => s.Target.StartsWith(@"HKLM\")).All(s => s.Admin), "HKCU as you; HKLM through the helper");
+            Ok(p.Steps.Where(s => s.Backup != null).All(s => PathX.Inside(s.Backup, Paths.Backups)), "backups go to the backups folder");
+            Ok(Planner.Build("x", new List<Finding>(), true, env, Paths.Backups).Steps.Count == 0, "nothing ticked = no plan (not even a restore point)");
+        }
+        static void ExecutorOnFakes()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true); var r = Scanner.Orphans(l, apps);
+            var chosen = r.Items.Where(f => f.Title.Contains("BlueStacks") || f.Target.Contains("BlueStacks")).ToList();
+            var p = Planner.Build("Orphans", chosen, true, l.Env, Paths.Backups);
+            Executor.Run(p.Steps, p, l, null);
+            Ok(p.Steps.All(s => s.Ok), "all steps of a BlueStacks-like removal ran (" + string.Join("; ", p.Steps.Where(s => !s.Ok).Select(s => s.Op + " " + s.Error)) + ")");
+            var log = w.Log;
+            Func<string, int> at = s => log.FindIndex(x => x == s);
+            Ok(at("restore-point Hallow Uninstall: Orphans") == 0, "restore point first");
+            Ok(at("disable-service BlueStacksDrv_nxt") >= 0 && at("disable-service BlueStacksDrv_nxt") < at("delete-service BlueStacksDrv_nxt") && at("disable-service BlueStacksServices") < at("delete-service BlueStacksDrv_nxt"), "the driver was disabled, then deleted (both services disabled first)");
+            Ok(!w.Services.Any(s => s.Name.StartsWith("BlueStacks")), "the driver and service are gone from the (fake) SCM");
+            Ok(w.Recycled.Any(x => x == @"C:\Program Files\BlueStacks_nxt") && w.Recycled.Any(x => x == @"C:\ProgramData\BlueStacks_nxt") && !w.Dirs.Any(d => d.Contains("BlueStacks")), "the folders went to the Recycle Bin");
+            var regs = p.Steps.Where(s => s.Op == Op.ExportKey || s.Op == Op.ExportValue).Select(s => s.Backup).ToList();
+            Ok(regs.Count > 0 && regs.All(File.Exists) && regs.All(f => File.ReadAllText(f).StartsWith(RegFile.Header)), ".reg backups were written before anything was deleted");
+            Ok(File.ReadAllText(regs.First()).Contains("BlueStacksDrv_nxt") || regs.Any(f => File.ReadAllText(f).Contains("BlueStacks Tray")), "the backups hold what was removed");
+            // refusals: the executor never does what the rules forbid, even if a step asks
+            var w2 = Demo.Build(); var l2 = L(w2);
+            var bad = new RemovalPlan { Id = "bad", BackupDir = Path.Combine(Paths.Backups, "bad") };
+            bad.Steps.Add(new PlanStep { Op = Op.Recycle, Target = @"C:\Windows\System32" });
+            bad.Steps.Add(new PlanStep { Op = Op.Recycle, Target = @"C:\Program Files" });
+            bad.Steps.Add(new PlanStep { Op = Op.Recycle, Target = @"C:\Program Files\Common Files\Glimmer Labs" });
+            bad.Steps.Add(new PlanStep { Op = Op.DeleteKey, Target = @"HKCU\Software\Glimmer Labs" });                                             // no export first
+            bad.Steps.Add(new PlanStep { Op = Op.ExportKey, Target = @"HKLM\SOFTWARE\Microsoft", Backup = Path.Combine(bad.BackupDir, "1.reg") });
+            bad.Steps.Add(new PlanStep { Op = Op.DeleteKey, Target = @"HKLM\SOFTWARE\Microsoft" });
+            bad.Steps.Add(new PlanStep { Op = Op.DeleteService, Target = "disk", Image = @"System32\drivers\disk.sys" });
+            bad.Steps.Add(new PlanStep { Op = Op.ExportKey, Target = @"HKLM\SYSTEM\CurrentControlSet\Services\OldVpnSvc", Backup = Path.Combine(bad.BackupDir, "2.reg") });
+            bad.Steps.Add(new PlanStep { Op = Op.DisableService, Target = "OldVpnSvc", Image = @"C:\somewhere\else.exe" });                     // changed since the scan
+            bad.Steps.Add(new PlanStep { Op = Op.DeleteTask, Target = @"\Microsoft\Windows\Defrag\ScheduledDefrag" });
+            bad.Steps.Add(new PlanStep { Op = Op.DeleteValue, Target = @"HKCU\Software\Glimmer Labs\Glimmer Photo", Name = "LastFolder" });         // not a startup value
+            bad.Steps.Add(new PlanStep { Op = Op.ExportKey, Target = @"HKCU\Software\Glimmer Labs", Backup = @"C:\Users\you\Desktop\evil.reg" });   // backup outside the backups folder
+            Executor.Run(bad.Steps, bad, l2, null);
+            Ok(bad.Steps.Where(s => s.Op != Op.ExportKey || !s.Target.EndsWith("OldVpnSvc")).All(s => !s.Ok), "every forbidden step was refused (" + string.Join("; ", bad.Steps.Where(s => s.Ok).Select(s => s.Op + " " + s.Target)) + ") - only the harmless backup of a service key ran");
+            Ok(w2.Log.Count == 0 && w2.Recycled.Count == 0 && w2.Services.Any(s => s.Name == "disk") && w2.Services.First(s => s.Name == "OldVpnSvc").Start == 2, "...and nothing in the fake world changed");
+            // the bin refusing: reported, nothing deleted for good
+            var w3 = Demo.Build(); w3.FailRecycle = "The Recycle Bin is off for this drive"; var l3 = L(w3);
+            var p3 = Planner.Build("x", new[] { new Finding { Kind = FindKind.Folder, Target = @"C:\Program Files\BlueStacks_nxt" } }, false, l3.Env, Paths.Backups);
+            Executor.Run(p3.Steps, p3, l3, null);
+            Ok(!p3.Steps[0].Ok && p3.Steps[0].Error.Contains("Recycle Bin") && w3.Dirs.Contains(@"C:\Program Files\BlueStacks_nxt"), "when the Recycle Bin refuses, the folder stays (never deleted for good)");
+        }
+        static void RegRoundTrip()
+        {
+            var w = new FakeWorld(); var k = @"HKCU\Software\RoundTrip";
+            w.SetValue(k, "", RegValue.S("default \"quoted\" C:\\path\\"));
+            w.SetValue(k, "Expand", RegValue.X(@"%ProgramFiles%\X"));
+            w.SetValue(k, "Dword", RegValue.D(0xFFFFFFFFL)); w.SetValue(k, "Qword", RegValue.Q(1234567890123L));
+            w.SetValue(k, "Multi", RegValue.M("one", "two", "")); w.SetValue(k, "Bin", RegValue.B(new byte[] { 0, 1, 254, 255 }));
+            w.SetValue(k, "Line\"Name", RegValue.S("multi\nline"));
+            w.SetValue(k + @"\Sub\Deeper", "v", RegValue.S("deep"));
+            var reg = new FakeRegistry(w); var sb = new StringBuilder(); RegFile.ExportKey(reg, k, sb, 0);
+            var text = RegFile.Document(sb.ToString());
+            var file = Path.Combine(Dir, "rt.reg"); File.WriteAllText(file, text, Encoding.Unicode);
+            var w2 = new FakeWorld(); new FakeRegistry(w2).Import(file); var r2 = new FakeRegistry(w2);
+            Func<string, string, RegValue> g = (kk, n) => r2.Get(kk, n);
+            Ok(text.StartsWith(RegFile.Header) && text.Contains("[HKEY_CURRENT_USER\\Software\\RoundTrip\\Sub\\Deeper]"), ".reg export: header and long key names, sub-keys included");
+            Ok(g(k, "").Str == "default \"quoted\" C:\\path\\" && g(k, "Expand").Kind == RegKind.Expand && g(k, "Expand").Str == @"%ProgramFiles%\X", "round trip: default value with quotes / backslashes, REG_EXPAND_SZ");
+            Ok(g(k, "Dword").Num == 0xFFFFFFFFL && g(k, "Qword").Num == 1234567890123L, "round trip: DWORD, QWORD");
+            Ok(g(k, "Multi").Multi.SequenceEqual(new[] { "one", "two", "" }) && g(k, "Bin").Bin.SequenceEqual(new byte[] { 0, 1, 254, 255 }), "round trip: REG_MULTI_SZ, REG_BINARY");
+            Ok(g(k, "Line\"Name") != null && g(k, "Line\"Name").Str == "multi\nline" && g(k + @"\Sub\Deeper", "v").Str == "deep", "round trip: odd names, multi-line strings, deep keys");
+        }
+
+        // ================================================================ history and undo (through the protocol, on the fake world)
+        static void HistoryAndUndo()
+        {
+            var w = Demo.Build(); w.Save(Paths.FakeWorld);
+            var l = L(FakeWorld.Load(Paths.FakeWorld));
+            var apps = Inventory.All(l, true); var g = apps.First(a => a.Id == Demo.GlimmerKey);
+            AppUninstaller.Run(l, g, false, null);
+            var left = Scanner.Leftovers(l, g, Inventory.All(l, true));
+            var chosen = left.Items.Where(f => f.Ticked).ToList();
+            var plan = Planner.Build(g.Name, chosen, false, l.Env, Paths.Backups);
+            var problem = Remover.Run(plan, l, new InProcessLauncher(), "unused", null, () => FakeWorld.Load(Paths.FakeWorld));
+            var after = FakeLayers.WorldOf(l);
+            Ok(problem == null && plan.Steps.All(s => s.Ok), "removing Glimmer's ticked leftovers: admin part in the helper, the rest here (" + string.Join("; ", plan.Steps.Where(s => !s.Ok).Select(s => s.Op + " " + s.Error)) + ")");
+            Ok(!new FakeRegistry(after).KeyExists(@"HKCU\Software\Glimmer Labs\Glimmer Photo") && !new FakeRegistry(after).KeyExists(@"HKLM\SOFTWARE\Glimmer Labs\Glimmer Photo") && !after.Services.Any(s => s.Name == "GlimmerUpdateSvc"), "its keys and service are gone");
+            Ok(new FakeRegistry(after).KeyExists(@"HKLM\SOFTWARE\GlimmerPhotoShared") && after.Dirs.Contains(@"C:\Users\you\Documents\Glimmer Photo"), "the unticked (medium) ones are still there");
+            var hist = HistoryStore.Load(Paths.History);
+            var e = hist.Record(plan, problem);
+            var reloaded = HistoryStore.Load(Paths.History);
+            Ok(reloaded.Entries.Count == 1 && reloaded.Entries[0].App == g.Name && reloaded.Entries[0].Removed > 0 && reloaded.Entries[0].RegBackups.Count >= 3, "history: saved with what was removed and the .reg backups");
+            Ok(e.Recycled.Contains(@"C:\Program Files\Glimmer Labs\Glimmer Photo") && after.Recycled.Contains(@"C:\Program Files\Glimmer Labs\Glimmer Photo"), "history points at what went to the Recycle Bin");
+            var undo = hist.RestorePlan(e);
+            Ok(undo != null && undo.Steps.All(s => s.Op == Op.ImportReg) && undo.Steps.Any(s => s.Admin) && undo.Steps.Any(s => !s.Admin), "restore = reg import of each backup (HKLM ones through the helper)");
+            var l2 = L(after); after.Save(Paths.FakeWorld);
+            var prob2 = Remover.Run(undo, l2, new InProcessLauncher(), "unused", null, () => FakeWorld.Load(Paths.FakeWorld));
+            var back = FakeLayers.WorldOf(l2); var rb = new FakeRegistry(back);
+            Ok(prob2 == null && undo.Steps.All(s => s.Ok), "restore ran (" + string.Join("; ", undo.Steps.Where(s => !s.Ok).Select(s => s.Error)) + ")");
+            Ok(rb.KeyExists(@"HKCU\Software\Glimmer Labs\Glimmer Photo\Recent") && rb.Get(@"HKCU\Software\Glimmer Labs\Glimmer Photo", "LastFolder").Str == @"C:\Users\you\Pictures" && rb.Get(@"HKLM\SOFTWARE\Glimmer Labs\Glimmer Photo", "InstallPath") != null, "one click: the removed keys and values are back");
+            Ok(rb.Get(Safety.RunKeys[0], "Glimmer Tray") != null && rb.KeyExists(@"HKLM\SYSTEM\CurrentControlSet\Services\GlimmerUpdateSvc"), "...the startup entry and the service's key too (the service returns after a restart)");
+            // a backup that writes elsewhere is refused
+            var evil = Path.Combine(Paths.Backups, "evil.reg"); Directory.CreateDirectory(Paths.Backups);
+            File.WriteAllText(evil, RegFile.Header + "\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon]\r\n\"Shell\"=\"evil.exe\"\r\n", Encoding.Unicode);
+            var ev = new RemovalPlan { Id = "ev", BackupDir = Paths.Backups }; ev.Steps.Add(new PlanStep { Op = Op.ImportReg, Target = evil });
+            var outside = Path.Combine(Dir, "outside.reg"); File.WriteAllText(outside, RegFile.Header, Encoding.Unicode); ev.Steps.Add(new PlanStep { Op = Op.ImportReg, Target = outside });
+            var w5 = new FakeWorld(); Executor.Run(ev.Steps, ev, L(w5), null);
+            Ok(!ev.Steps[0].Ok && !ev.Steps[1].Ok && w5.Keys.Count == 0 && w5.Ran.Count == 0, "a backup that writes outside the keys Hallow removes, or a file outside the backups folder: refused");
+            var runOk = Path.Combine(Paths.Backups, "run.reg");
+            File.WriteAllText(runOk, RegFile.Header + "\r\n\r\n[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\r\n\"Back\"=\"C:\\\\x.exe\"\r\n", Encoding.Unicode);
+            var ok = new RemovalPlan { Id = "ok", BackupDir = Paths.Backups }; ok.Steps.Add(new PlanStep { Op = Op.ImportReg, Target = runOk });
+            Executor.Run(ok.Steps, ok, L(w5), null);
+            Ok(ok.Steps[0].Ok && new FakeRegistry(w5).Get(Safety.RunKeys[0], "Back").Str == @"C:\x.exe", "...a backup of a startup entry is restored");
+        }
+        public class InProcessLauncher : IHelperLauncher
+        {
+            public int Run(string exe, string planFile, string sha) { return Helper.Main(planFile, sha, () => FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld))); }
+        }
+
+        // ================================================================ the elevated helper's protocol (test mode: never an admin prompt)
+        static void HelperProtocol()
+        {
+            var w = Demo.Build(); w.Save(Paths.FakeWorld);
+            var l = L(FakeWorld.Load(Paths.FakeWorld));
+            var apps = Inventory.All(l, true); var r = Scanner.Orphans(l, apps);
+            var chosen = r.Items.Where(f => f.Target == "BlueStacksDrv_nxt" || f.Target == @"C:\Program Files\BlueStacks_nxt" || (f.Kind == FindKind.Startup && f.ValueName == "BlueStacks Tray")).ToList();
+            Ok(chosen.Count == 3, "three BlueStacks items picked");
+            var plan = Planner.Build("Orphans", chosen, true, l.Env, Paths.Backups);
+            // the real thing: this exe started again with --helper, no runas
+            var exe = Process.GetCurrentProcess().MainModule.FileName;
+            var problem = Remover.Run(plan, l, new TestLauncher(), exe, null, () => FakeWorld.Load(Paths.FakeWorld));
+            var after = FakeLayers.WorldOf(l);
+            Ok(problem == null && plan.Steps.All(s => s.Ok), "test-mode helper process ran the admin steps (" + (problem ?? string.Join("; ", plan.Steps.Where(s => !s.Ok).Select(s => s.Op + " " + s.Error))) + ")");
+            var expected = new[] { "restore-point Hallow Uninstall: Orphans", "disable-service BlueStacksDrv_nxt", "delete-service BlueStacksDrv_nxt", "recycle C:\\Program Files\\BlueStacks_nxt", "delete-value " + Safety.RunKeys[0] + " | BlueStacks Tray" };
+            Ok(after.Log.SequenceEqual(expected), "the helper did exactly the list, in order, and nothing else: " + string.Join(", ", after.Log));
+            Ok(after.Services.Any(s => s.Name == "BlueStacksServices") && after.Dirs.Contains(@"C:\ProgramData\BlueStacks_nxt"), "what wasn't on the list is untouched (the other service, the ProgramData folder)");
+            Ok(!Directory.Exists(Paths.Plans) || Directory.GetFiles(Paths.Plans).Length == 0, "the plan and result files are cleaned up");
+            // refusals
+            Directory.CreateDirectory(Paths.Plans);
+            var p2 = Planner.Build("x", new[] { new Finding { Kind = FindKind.Folder, Target = @"C:\ProgramData\BlueStacks_nxt" } }, false, l.Env, Paths.Backups);
+            var f2 = Path.Combine(Paths.Plans, "p2.json"); File.WriteAllText(f2, p2.Json());
+            Ok(Helper.Main(f2, "0000", () => { throw new Exception("layers must not be made"); }) == 4, "a wrong hash: refused before anything is done");
+            var outside = Path.Combine(Dir, "p3.json"); File.WriteAllText(outside, p2.Json());
+            Ok(Helper.Main(outside, Helper.Hash(outside), () => { throw new Exception("layers must not be made"); }) == 3, "a plan outside Hallow's plans folder: refused");
+            var sha = Helper.Hash(f2); File.AppendAllText(f2, " ");
+            Ok(Helper.Main(f2, sha, () => { throw new Exception("layers must not be made"); }) == 4, "a plan changed after the app wrote it: refused");
+            // the helper runs only admin steps from the list, and re-checks every one
+            var w4 = Demo.Build(); w4.Save(Paths.FakeWorld);
+            var p4 = new RemovalPlan { Id = "p4", BackupDir = Path.Combine(Paths.Backups, "p4") };
+            p4.Steps.Add(new PlanStep { Op = Op.Recycle, Target = @"C:\Windows\System32", Admin = true });
+            p4.Steps.Add(new PlanStep { Op = Op.Recycle, Target = @"C:\ProgramData\BlueStacks_nxt", Admin = true });
+            p4.Steps.Add(new PlanStep { Op = Op.Recycle, Target = @"C:\Users\you\AppData\Roaming\Glimmer Photo", Admin = false });   // a user step: not the helper's job
+            var f4 = Path.Combine(Paths.Plans, "p4.json"); File.WriteAllText(f4, p4.Json());
+            var code = new TestLauncher().Run(exe, f4, Helper.Hash(f4));
+            var w4b = FakeWorld.Load(Paths.FakeWorld); var res = RemovalPlan.FromJson(File.ReadAllText(Helper.ResultFile(f4)));
+            Ok(code == 0 && w4b.Log.SequenceEqual(new[] { @"recycle C:\ProgramData\BlueStacks_nxt" }) && res.Steps[0].Error.StartsWith("refused") && !res.Steps[2].Ok && w4b.Dirs.Contains(@"C:\Users\you\AppData\Roaming\Glimmer Photo"), "helper: refuses Windows, does the listed admin step, leaves user steps alone");
+            foreach (var f in Directory.GetFiles(Paths.Plans)) File.Delete(f);
+            Ok(Environment.GetEnvironmentVariable("HALLOW_UNINSTALL_TESTDIR") != null, "all of it in test mode (no admin prompt was possible)");
+        }
+
+        // ================================================================ the window's flow (not shown on screen)
+        static void UiFlow()
+        {
+            var w = Demo.Build(); w.Save(Paths.FakeWorld);
+            if (File.Exists(Paths.History)) File.Delete(Paths.History);
+            var c = new Controller(FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)), new UninstallSettings(), false);
+            c.HelperExe = Process.GetCurrentProcess().MainModule.FileName;
+            c.ScanNow();
+            var win = new MainWindow(c); c.Win = win;
+            foreach (var p in new[] { "installed", "orphans", "history", "settings" }) { win.Go(p); Ok(win.Content != null, "page builds: " + p); }
+            win.Filter = "big"; Ok(win.Visible().All(a => a.SizeBytes >= 500L * 1024 * 1024) && win.Visible().Any(), "filter: big");
+            win.Filter = "recent"; Fmt.Now = Demo.Today; Ok(win.Visible().All(a => a.Installed.HasValue && (Demo.Today - a.Installed.Value).TotalDays <= 30), "filter: recent");
+            win.Filter = "unused"; Ok(win.Visible().Any(a => a.Name == "VLC media player") && !win.Visible().Any(a => a.Name == "Steam"), "filter: unused (no launch in 90 days)");
+            win.Filter = "all"; win.Publisher = "Glimmer Labs Ltd"; Ok(win.Visible().Count == 1, "filter: publisher");
+            win.Publisher = null; win.Sort = "size"; var v = win.Visible(); Ok(v[0].Name == "ELDEN RING", "sort: biggest first");
+            win.Search = "obs"; Ok(win.Visible().Count == 1 && win.Visible()[0].Name == "OBS Studio", "search");
+            win.Search = "";
+            // uninstall Glimmer through the window: its uninstaller, leftovers ticked, Remove (helper in test mode), done
+            var g = c.Apps.First(a => a.Id == Demo.GlimmerKey);
+            win.StartFlow(g); Ok(win.FlowState == "confirm" && win.Page == "uninstall", "Uninstall opens the confirm step");
+            win.RunFlow();
+            Ok(Pump(() => win.FlowState == "leftovers", 20000), "after the uninstaller: the leftovers step");
+            Ok(win.FlowTicks.Count == win.FlowLeft.Items.Count(f => f.Confidence == Conf.High), "only high-confidence leftovers are ticked");
+            win.RemoveFlow();
+            Ok(Pump(() => win.FlowState == "done" && !c.Busy, 30000), "Remove ticked: done");
+            var after = FakeLayers.WorldOf(c.L);
+            Ok(win.FlowResult != null && win.FlowResult.Failed == 0 && after.Recycled.Contains(@"C:\Program Files\Glimmer Labs\Glimmer Photo") && !after.Services.Any(s => s.Name == "GlimmerUpdateSvc"), "the leftovers are gone (folders in the bin, service deleted)");
+            Ok(c.History.Entries.Count == 1 && File.Exists(Paths.History), "history recorded");
+            Pump(() => !c.Scanning, 10000);
+            win.Go("history"); Ok(win.Content != null, "history page with an entry");
+            string restoreMsg = "pending"; c.RestoreBackup(c.History.Entries[0], m => restoreMsg = m);
+            Ok(Pump(() => restoreMsg != "pending", 30000) && restoreMsg == null && c.History.Entries[0].Restored, "Restore registry backup from History");
+            Ok(new FakeRegistry(FakeLayers.WorldOf(c.L)).KeyExists(@"HKCU\Software\Glimmer Labs\Glimmer Photo"), "...and the key is back");
+            Pump(() => !c.Scanning && !c.Busy, 10000);
+            // orphans through the window
+            win.Go("orphans");
+            var drv = c.Orphans.Items.First(f => f.Target == "BlueStacksDrv_nxt"); win.OrphanTicks.Add(drv.Id);
+            win.RemoveOrphans();
+            Ok(Pump(() => win.Page == "history" && !c.Busy, 30000) && !FakeLayers.WorldOf(c.L).Services.Any(s => s.Name == "BlueStacksDrv_nxt"), "Orphans: the BlueStacks-like driver removed (disabled, then deleted)");
+            Pump(() => !c.Scanning, 10000);
+            win.ClosingForQuit = true; win.Close();
+            Controller.Current = null;
+        }
+
+        // ================================================================ pipe and status: counts only
+        static void PipeAndStatus()
+        {
+            var w = Demo.Build();
+            var c = new Controller(FakeLayers.Make(w), new UninstallSettings(), false); c.ScanNow();
+            c.History.Entries.Clear(); c.History.Entries.Add(Demo.SampleHistory("x", "Glimmer Photo 4", Demo.Today, false, false));
+            Family.Stopping = false; Family.Serve("Uninstall", c.Command);
+            Func<string, string> send = line => { string reply = null; var t = new Thread(() => reply = Family.Send("Uninstall", line, 15000)); t.Start(); Pump(() => !t.IsAlive, 20000); return reply; };
+            Ok(Family.PipeName("Uninstall").StartsWith("HallowFamily.Uninstall." + Environment.UserName) && Family.PipeName("Uninstall").Contains(".test"), "pipe name: HallowFamily.Uninstall.<user> (+ a test suffix in test mode)");
+            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"1.0\""), "ping");
+            var st = send("status");
+            Ok(st != null && st.StartsWith("ok ") && st.Contains("\"installedApps\":") && st.Contains("\"orphanDriversServices\":") && st.Contains("\"historyEntries\":1"), "status: counts");
+            var menu = send("menu");
+            Ok(menu != null && menu.StartsWith("ok ") && menu.Contains("\"id\":\"orphans\""), "menu (Hub)");
+            foreach (var reply in new[] { st, menu, ping, c.StatusJson() })
+                Ok(reply != null && !reply.Contains(":\\\\") && !reply.Contains("\\\\") && !reply.Contains("HKLM") && !reply.Contains("HKCU") && !reply.Contains("Glimmer") && !reply.Contains("BlueStacks") && !reply.Contains("Steam"), "no app name, path or key goes out: " + reply.Substring(0, Math.Min(40, reply.Length)));
+            Ok(send("invoke nope").StartsWith("error"), "invoke: unknown item");
+            Ok(send("open nowhere").StartsWith("error"), "open: unknown page");
+            Ok(send("open orphans") == "error no window", "open needs the window (none in this test - nothing appears on screen)");
+            Ok(send("frobnicate") == "error unknown command", "unknown command");
+            c.Busy = true; Ok(send("quit") == "error busy removing", "quit is refused while removing");
+            c.Busy = false;
+            Family.WriteStatus(c.StatusJson());
+            var sj = File.ReadAllText(Path.Combine(Paths.Dir, "status.json"));
+            Ok(sj.Contains("\"app\":\"Uninstall\"") && !sj.Contains("\\\\") && !sj.Contains("Glimmer"), "status.json in the data folder: counts only");
+            Family.Stopping = true;
+        }
+    }
+}

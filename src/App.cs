@@ -1,0 +1,381 @@
+// Hallow Uninstall - removes apps completely, leftovers included. Part of the Hallow family: a normal window (no tray icon), the
+// family pipe "HallowFamily.Uninstall.<user>" (counts only), status.json, theme.json light / dark + accent, crash reports that stay
+// on this PC (paths scrubbed), updates from GitHub that ask first, --snap for developer screenshots.
+//   HallowUninstall.exe                       the window (a second start brings the first one up)
+//   HallowUninstall.exe --cmd <line>          a family-pipe command (ping / status / open / menu / invoke / quit)
+//   HallowUninstall.exe --helper <plan> <sha> the elevated helper (started by the app itself, with Windows' admin prompt)
+//   HallowUninstall.exe --snap <folder>       PNGs of every page, dark and light, from a made-up world
+//   HallowUninstall.exe --probe [folder] [--list]  read-only counts from this PC (developer check; changes nothing)
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Windows;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+[assembly: AssemblyTitle("Hallow Uninstall")]
+[assembly: AssemblyProduct("Hallow Uninstall")]
+[assembly: AssemblyCompany("Hallow")]
+[assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+
+namespace HallowUninstall
+{
+    public static class Program
+    {
+        public const string Version = "1.0";
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            int ci = Array.IndexOf(args, "--cmd");
+            if (ci >= 0) return Family.RunCmd(ci + 1 < args.Length ? string.Join(" ", args.Skip(ci + 1)) : "");
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { Crash.Write(e.ExceptionObject as Exception, "app"); Environment.Exit(1); };
+            int hi = Array.IndexOf(args, "--helper");
+            if (hi >= 0)
+            {
+                if (hi + 2 >= args.Length) return 2;
+                return Helper.Main(args[hi + 1], args[hi + 2], () => Paths.TestMode ? FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)) : RealLayers.Make());
+            }
+            int pi = Array.IndexOf(args, "--probe");
+            if (pi >= 0) return Probe.Run(args.Skip(pi + 1).FirstOrDefault(a => !a.StartsWith("--")), args.Contains("--list"));
+            try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => { Crash.Write(e.Exception, "background task"); e.SetObserved(); };
+            int si = Array.IndexOf(args, "--snap");
+            if (si >= 0 && si + 1 < args.Length)
+            {
+                Snap.On = true; UninstallSettings.Frozen = true;
+                var sa = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                Snaps.All(sa, args[si + 1]); return 0;
+            }
+            var startS = UninstallSettings.Load();
+            Accent.Hex = Accent.Pick(startS.UseHallowAccent);
+            Look.IsLight = Look.Resolve(startS.Look, Accent.FilePath);
+            var leaf = Paths.TestMode ? ".Test" + (Paths.TestDir.ToLowerInvariant().GetHashCode() & 0x7FFFFFFF) : "";
+            bool created;
+            var mutex = new Mutex(true, @"Local\HallowUninstall" + leaf, out created);
+            if (!created)
+            {
+                var page = args.FirstOrDefault(a => !a.StartsWith("--"));
+                for (int i = 0; i < 12; i++) { var r = Family.Send("Uninstall", "open" + (page != null ? " " + page : ""), 5000); if (r != null) return r.StartsWith("ok") ? 0 : 1; Thread.Sleep(250); }
+                return 2;
+            }
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; LoadTheme(app);
+            app.DispatcherUnhandledException += (s, e) => { Crash.Write(e.Exception, "window"); e.Handled = true; Environment.Exit(1); };
+            Layers layers;
+            if (Paths.TestMode)
+            {
+                var fw = File.Exists(Paths.FakeWorld) ? FakeWorld.Load(Paths.FakeWorld) : new FakeWorld();
+                layers = FakeLayers.Make(fw);
+            }
+            else layers = RealLayers.Make();
+            var c = new Controller(layers, startS, false);
+            c.Start();
+            app.Run();
+            GC.KeepAlive(mutex);
+            return 0;
+        }
+        public static void LoadTheme(Application app)
+        {
+            string xaml; using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("HallowUninstall.Theme.xaml")) using (var r = new StreamReader(s)) xaml = r.ReadToEnd();
+            xaml = xaml.Replace(";assembly=HallowUninstall\"", ";assembly=" + Assembly.GetExecutingAssembly().GetName().Name + "\"");   // the tests' exe has its own name
+            using (var m = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Accent.Themed(xaml))))
+            {
+                var d = (ResourceDictionary)XamlReader.Load(m);
+                var fill = (Color)ColorConverter.ConvertFromString(Accent.FillHex); var line = (Color)ColorConverter.ConvertFromString(Accent.TextHex);
+                d["SelBg"] = Frozen(Color.FromArgb((byte)(Look.IsLight ? 0x38 : 0x40), fill.R, fill.G, fill.B));
+                d["SelLine"] = Frozen(Color.FromArgb(0xB0, line.R, line.G, line.B));
+                d["HoverBg"] = Frozen(Look.IsLight ? Color.FromArgb(0x0E, 0, 0, 0) : Color.FromArgb(0x10, 255, 255, 255));
+                app.Resources.MergedDictionaries.Clear(); app.Resources.MergedDictionaries.Add(d);
+            }
+        }
+        static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+        static ImageSource icon;
+        public static ImageSource AppIcon()
+        {
+            if (icon != null) return icon;
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("HallowUninstall.hallow.ico"))
+            {
+                if (s == null) return null;
+                var d = new IconBitmapDecoder(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                icon = d.Frames.OrderByDescending(f => f.PixelWidth).First(); icon.Freeze(); return icon;
+            }
+        }
+        public static string ExePath { get { return Assembly.GetExecutingAssembly().Location; } }
+    }
+
+    public static class Native
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    }
+
+    public class Controller
+    {
+        public static Controller Current;
+        public readonly UninstallSettings S;
+        public Layers L;
+        public readonly bool SnapMode;
+        public List<InstalledApp> Apps = new List<InstalledApp>();
+        public ScanResult Orphans = new ScanResult();
+        public HistoryStore History;
+        public bool Scanning, Busy; public DateTime? LastScan;
+        public MainWindow Win;
+        public IHelperLauncher Launcher;
+        public string HelperExe = Program.ExePath;
+        public event Action Changed;
+        public string Message;   // shown at the top of the window (crash notice, update ...)
+        readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
+        DispatcherTimer statusSoon; string lastStatus; bool exiting;
+
+        public Controller(Layers l, UninstallSettings s, bool snap)
+        {
+            Current = this; L = l; S = s ?? new UninstallSettings(); SnapMode = snap;
+            History = snap ? new HistoryStore(null) : HistoryStore.Load(Paths.History);
+            Launcher = Paths.TestMode || snap ? (IHelperLauncher)new TestLauncher() : new ElevatedLauncher();
+        }
+        public void Start()
+        {
+            Family.Serve("Uninstall", Command);
+            Win = new MainWindow(this); Win.Show();
+            var look = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; look.Tick += (s, e) => ApplyLook(false); look.Start();
+            ShowCrashNotice();
+            Rescan();
+            DateTime lastCheck;
+            if (!Paths.TestMode && (!DateTime.TryParse(S.LastUpdateCheck, out lastCheck) || (DateTime.Now - lastCheck).TotalHours > 20)) CheckForUpdate(false);
+        }
+        void Fire() { var h = Changed; if (h != null) h(); WriteStatus(false); }
+        public void Say(string msg) { Message = msg; Fire(); }
+
+        // ================================================================ scanning (read only)
+        public void Rescan()
+        {
+            if (Scanning) return;
+            Scanning = true; Fire();
+            if (SnapMode) { ScanNow(); Scanning = false; Fire(); return; }
+            new Thread(() =>
+            {
+                List<InstalledApp> apps = null; ScanResult orph = null; string err = null;
+                try { apps = Inventory.All(L, true); orph = Scanner.Orphans(L, apps); } catch (Exception e) { err = e.Message; }
+                ui.BeginInvoke(new Action(() =>
+                {
+                    Scanning = false;
+                    if (apps != null) { Apps = apps; Orphans = orph; LastScan = DateTime.Now; }
+                    if (err != null) Message = "The scan didn't finish: " + Crash.NoPaths(err);
+                    Fire();
+                }));
+            }) { IsBackground = true, Name = "scan" }.Start();
+        }
+        public void ScanNow() { Apps = Inventory.All(L, true); Orphans = Scanner.Orphans(L, Apps); LastScan = DateTime.Now; }
+
+        // ================================================================ uninstalling
+        // runs the app's own uninstaller (or msiexec / package removal), then the leftover scan; done(still installed?, leftovers, error)
+        public void Uninstall(InstalledApp a, bool silent, Func<bool> stop, Action<bool, ScanResult, string> done)
+        {
+            Busy = true; Fire();
+            new Thread(() =>
+            {
+                string err = null; bool still = false; ScanResult left = null;
+                try
+                {
+                    err = AppUninstaller.Run(L, a, silent, stop);
+                    still = AppUninstaller.StillInstalled(L, a);
+                    if (!still) left = LeftoversOf(a);
+                }
+                catch (Exception e) { err = e.Message; }
+                ui.BeginInvoke(new Action(() => { Busy = false; Fire(); done(still, left, err); }));
+            }) { IsBackground = true, Name = "uninstall" }.Start();
+        }
+        public ScanResult LeftoversOf(InstalledApp a)
+        {
+            var others = Inventory.All(L, true).Where(x => x.Id != a.Id).ToList();
+            return Scanner.Leftovers(L, a, others);
+        }
+        public void LeftoversAsync(InstalledApp a, Action<ScanResult> done)
+        {
+            Busy = true; Fire();
+            new Thread(() => { ScanResult r = null; try { r = LeftoversOf(a); } catch { r = new ScanResult(); } ui.BeginInvoke(new Action(() => { Busy = false; Fire(); done(r); })); }) { IsBackground = true }.Start();
+        }
+        // removes the ticked findings (admin part through the helper - one prompt), records history, rescans
+        public void Remove(string title, List<Finding> chosen, bool restorePoint, Action<HistoryEntry> done)
+        {
+            if (chosen.Count == 0) return;
+            Busy = true; Fire();
+            var plan = Planner.Build(title, chosen, restorePoint, L.Env, Paths.Backups);
+            new Thread(() =>
+            {
+                string problem = null;
+                try { problem = Remover.Run(plan, L, Launcher, HelperExe, null, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null); }
+                catch (Exception e) { problem = "Removal stopped: " + Crash.NoPaths(e.Message); }
+                ui.BeginInvoke(new Action(() =>
+                {
+                    var entry = History.Record(plan, problem);
+                    Busy = false; Fire(); done(entry); Rescan();
+                }));
+            }) { IsBackground = true, Name = "remove" }.Start();
+        }
+        public void RestoreBackup(HistoryEntry e, Action<string> done)
+        {
+            var plan = History.RestorePlan(e); if (plan == null) { done("There's no registry backup to restore."); return; }
+            Busy = true; Fire();
+            new Thread(() =>
+            {
+                string problem = null;
+                try { problem = Remover.Run(plan, L, Launcher, HelperExe, null, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null); } catch (Exception x) { problem = Crash.NoPaths(x.Message); }
+                var bad = plan.Steps.Count(s => !s.Ok);
+                ui.BeginInvoke(new Action(() =>
+                {
+                    if (problem == null && bad == 0) { e.Restored = true; History.Save(); }
+                    Busy = false; Fire(); done(problem ?? (bad > 0 ? bad + " backup file(s) couldn't be restored." : null)); Rescan();
+                }));
+            }) { IsBackground = true, Name = "restore" }.Start();
+        }
+        public void OpenRecycleBin() { if (SnapMode || Paths.TestMode) return; try { Process.Start("explorer.exe", "shell:RecycleBinFolder"); } catch { } }
+        public void OpenFolder(string dir) { if (SnapMode || Paths.TestMode) return; try { Directory.CreateDirectory(dir); Process.Start("explorer.exe", "\"" + dir + "\""); } catch { } }
+
+        // ================================================================ look
+        public void ApplyLook(bool force)
+        {
+            var light = Look.Resolve(S.Look, Accent.FilePath); var acc = Accent.Pick(S.UseHallowAccent);
+            if (!force && light == Look.IsLight && acc == Accent.Hex) return;
+            Look.IsLight = light; Accent.Hex = acc; Program.LoadTheme(Application.Current); Look.TitleBars();
+            if (Win != null) Win.Rebuild();
+            WriteStatus(false);
+        }
+        void ShowCrashNotice()
+        {
+            var f = Crash.Files().FirstOrDefault(); if (f == null || f.Name == S.LastCrashShown) return;
+            S.LastCrashShown = f.Name; S.Save();
+            if (f.LastWriteTime < DateTime.Now.AddDays(-30)) return;
+            Message = "Hallow Uninstall closed unexpectedly last time. A crash report was saved on this PC (Settings > About). Nothing was sent anywhere.";
+        }
+
+        // ================================================================ the family pipe (counts only)
+        bool OnUi(Action a) { var op = ui.BeginInvoke(a); return op.Wait(TimeSpan.FromSeconds(10)) == DispatcherOperationStatus.Completed; }
+        static string Ok(Dictionary<string, object> d) { return "ok " + Family.Json(d); }
+        public string Command(string line)
+        {
+            var l = (line ?? "").Trim(); if (l.Length == 0) return "error no command";
+            int sp = l.IndexOf(' '); var cmd = (sp < 0 ? l : l.Substring(0, sp)).ToLowerInvariant(); var arg = sp < 0 ? "" : l.Substring(sp + 1).Trim().ToLowerInvariant();
+            if (cmd == "ping") return Ok(new Dictionary<string, object> { { "app", "Uninstall" }, { "version", Program.Version }, { "look", Look.IsLight ? "light" : "dark" } });
+            if (cmd == "status") { string json = null; return OnUi(() => json = StatusJson()) && json != null ? "ok " + json : "error busy"; }
+            if (cmd == "open") { string err = null; if (!OnUi(() => err = Open(arg))) return "error busy"; return err == null ? "ok" : "error " + err; }
+            if (cmd == "menu") { List<object> items = null; return OnUi(() => items = MenuItems()) ? Ok(new Dictionary<string, object> { { "app", "Uninstall" }, { "items", items } }) : "error busy"; }
+            if (cmd == "invoke") { string err = null; if (!OnUi(() => err = Invoke(arg))) return "error busy"; return err == null ? "ok" : "error " + err; }
+            if (cmd == "quit") { if (Busy) return "error busy removing"; new Timer(_ => ui.BeginInvoke(new Action(Quit)), null, 300, Timeout.Infinite); return "ok"; }
+            return "error unknown command";
+        }
+        public string Open(string page)
+        {
+            var p = string.IsNullOrEmpty(page) ? "installed" : page;
+            if (p != "installed" && p != "orphans" && p != "history" && p != "settings") return "unknown page";
+            if (Win == null) return "no window";
+            Win.Go(p); Win.Bring(); return null;
+        }
+        public List<object> MenuItems()
+        {
+            Func<string, string, Dictionary<string, object>> it = (id, label) => new Dictionary<string, object> { { "id", id }, { "label", label } };
+            return new List<object> { it("installed", "Installed apps"), it("orphans", "Orphans (" + Orphans.Items.Count + ")"), it("history", "History"), new Dictionary<string, object> { { "id", "-" } }, it("rescan", "Rescan"), it("settings", "Settings") };
+        }
+        public string Invoke(string id)
+        {
+            switch (id)
+            {
+                case "installed": case "orphans": case "history": case "settings": return Open(id);
+                case "rescan": Rescan(); return null;
+            }
+            return "unknown item";
+        }
+        public string StatusJson()
+        {
+            var o = Orphans ?? new ScanResult();
+            return Family.Json(new Dictionary<string, object> {
+                { "app", "Uninstall" }, { "version", Program.Version }, { "updated", Family.Time(DateTime.Now) }, { "running", !exiting },
+                { "installedApps", Apps.Count(a => !a.IsStore) }, { "storeApps", Apps.Count(a => a.IsStore && !a.IsSystemPackage) },
+                { "orphans", o.Items.Count }, { "orphanFolders", o.Items.Count(f => f.Kind == FindKind.Folder) },
+                { "orphanDriversServices", o.Items.Count(f => f.Kind == FindKind.Driver || f.Kind == FindKind.Service) },
+                { "orphanTasksStartup", o.Items.Count(f => f.Kind == FindKind.Task || f.Kind == FindKind.Startup) },
+                { "antiCheatAdvanced", o.Advanced.Count }, { "antiCheatProtected", o.AntiCheatProtected },
+                { "historyEntries", History.Entries.Count }, { "scanning", Scanning }, { "busy", Busy },
+                { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
+        }
+        public void WriteStatus(bool force)
+        {
+            if (SnapMode) return;
+            if (statusSoon == null) { statusSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; statusSoon.Tick += (s, e) => { statusSoon.Stop(); var json = StatusJson(); var key = System.Text.RegularExpressions.Regex.Replace(json, "\"updated\":\"[^\"]*\"", ""); if (key == lastStatus && !force) return; lastStatus = key; new Thread(() => Family.WriteStatus(json)) { IsBackground = true }.Start(); }; }
+            if (force) lastStatus = null;
+            statusSoon.Stop(); statusSoon.Start();
+        }
+        public void Quit()
+        {
+            if (exiting) return; exiting = true;
+            try { Family.WriteStatus(StatusJson()); } catch { }
+            Family.Stopping = true;
+            if (Win != null) { Win.ClosingForQuit = true; Win.Close(); }
+            Application.Current.Shutdown();
+        }
+
+        // ================================================================ updates
+        GhRelease pending; public string UpdateText;
+        public void CheckForUpdate(bool manual)
+        {
+            if (Paths.TestMode || SnapMode) return;
+            if (manual) UpdateText = "Checking GitHub for a newer Hallow Uninstall...";
+            new Thread(() =>
+            {
+                var r = Updater.Latest();
+                ui.BeginInvoke(new Action(() =>
+                {
+                    S.LastUpdateCheck = DateTime.Now.ToString("s"); S.Save();
+                    if (r == null) { if (manual) UpdateText = "Couldn't reach GitHub - try again later."; }
+                    else if (!Updater.IsNewer(r)) { if (manual) UpdateText = "You have the newest version (v" + Program.Version + ")."; }
+                    else { pending = r; UpdateText = "Hallow Uninstall v" + r.Version.ToString(2) + " is available."; if (!manual) Message = UpdateText + " Settings > About installs it."; }
+                    Fire();
+                }));
+            }) { IsBackground = true }.Start();
+        }
+        public bool HasUpdate { get { return pending != null; } }
+        public void InstallUpdate(Window owner)
+        {
+            if (pending == null) return;
+            if (Busy) { MessageBox.Show(owner, "An uninstall or removal is still running - update when it's done.", "Update Hallow Uninstall"); return; }
+            if (MessageBox.Show(owner, "Install Hallow Uninstall v" + pending.Version.ToString(2) + " now?\n\nIt downloads from GitHub, checks the file, and reopens by itself.", "Update Hallow Uninstall", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+            var r = pending; UpdateText = "Updating..."; Fire();
+            new Thread(() => { var err = Updater.Install(r); ui.BeginInvoke(new Action(() => { UpdateText = err ?? "Installing - Hallow Uninstall reopens by itself."; Fire(); })); }) { IsBackground = true }.Start();
+        }
+    }
+
+    // ---- "--probe": read-only counts from this PC (developer check). Prints counts, and service names only for clear orphans.
+    public static class Probe
+    {
+        public static int Run(string folder, bool list)
+        {
+            var o = Family.ConsoleOut();
+            try
+            {
+                if (Paths.TestMode) { o.WriteLine("probe reads the real PC - not in test mode"); return 1; }
+                var l = RealLayers.Make();
+                var apps = Inventory.All(l, true);
+                var r = Scanner.Orphans(l, apps);
+                o.WriteLine("installed desktop apps: " + apps.Count(a => !a.IsStore));
+                o.WriteLine("  of which MSI: " + apps.Count(a => a.IsMsi) + ", with last-used: " + apps.Count(a => a.LastUsed.HasValue) + ", with size: " + apps.Count(a => a.SizeBytes > 0));
+                o.WriteLine("store apps (not part of Windows): " + apps.Count(a => a.IsStore && !a.IsSystemPackage) + ", part of Windows: " + apps.Count(a => a.IsSystemPackage));
+                o.WriteLine("orphan folders: " + r.Items.Count(f => f.Kind == FindKind.Folder) + " (high " + r.Items.Count(f => f.Kind == FindKind.Folder && f.Confidence == Conf.High) + ", medium " + r.Items.Count(f => f.Kind == FindKind.Folder && f.Confidence == Conf.Medium) + ")");
+                var svc = r.Items.Where(f => f.Kind == FindKind.Driver || f.Kind == FindKind.Service).ToList();
+                o.WriteLine("orphan drivers/services: " + svc.Count + " (high " + svc.Count(f => f.Confidence == Conf.High) + ", medium " + svc.Count(f => f.Confidence == Conf.Medium) + ", low " + svc.Count(f => f.Confidence == Conf.Low) + ")");
+                foreach (var f in svc.Where(f => f.Confidence == Conf.High)) o.WriteLine("  clear orphan " + f.KindLabel.ToLowerInvariant() + ": " + f.Target);
+                o.WriteLine("orphan tasks: " + r.Items.Count(f => f.Kind == FindKind.Task) + ", startup entries: " + r.Items.Count(f => f.Kind == FindKind.Startup));
+                o.WriteLine("anti-cheat: advanced " + r.Advanced.Count + ", protected " + r.AntiCheatProtected);
+                if (folder != null) o.WriteLine("folder given: " + (l.Fs.DirExists(folder) ? "exists" : "missing") + ", detected as orphan: " + (r.All.Any(f => f.Kind == FindKind.Folder && PathX.Same(f.Target, folder)) ? "yes" : "no"));
+                if (list) foreach (var f in r.All) o.WriteLine("  " + f.KindLabel + " | " + f.Confidence + " | " + f.Target + (f.ValueName != null ? " | " + f.ValueName : "") + " | " + f.Reason);   // developer only: names and paths, to this console
+                return 0;
+            }
+            catch (Exception e) { o.WriteLine("probe failed: " + Crash.NoPaths(e.Message)); return 1; }
+        }
+    }
+}

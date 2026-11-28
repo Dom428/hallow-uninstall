@@ -1,0 +1,405 @@
+// Hallow Uninstall - the real layers (this PC). Made only outside test mode and --snap (Make() refuses otherwise). Reading is
+// done here by the app as you; every change (delete / disable / recycle) is only called by the Executor for a step you ticked.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+namespace HallowUninstall
+{
+    public static class RealLayers
+    {
+        public static Layers Make()
+        {
+            if (Paths.TestMode || Snap.On) throw new InvalidOperationException("Real layers are never used in test mode or --snap.");
+            return new Layers { Reg = new RealRegistry(), Fs = new RealFs(), Svc = new RealServices(), Tasks = new RealTasks(), Pkgs = new RealPackages(), Proc = new RealProcesses(), Env = EnvPaths.Real() };
+        }
+    }
+
+    public class RealRegistry : IRegistry
+    {
+        static RegistryKey Open(string key, bool write)
+        {
+            var k = (key ?? "").TrimEnd('\\'); RegistryHive h; string rest;
+            if (k.StartsWith(@"HKLM\", StringComparison.OrdinalIgnoreCase) || k.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) h = RegistryHive.LocalMachine;
+            else if (k.StartsWith(@"HKCU\", StringComparison.OrdinalIgnoreCase) || k.Equals("HKCU", StringComparison.OrdinalIgnoreCase)) h = RegistryHive.CurrentUser;
+            else return null;
+            rest = k.Length > 5 ? k.Substring(5) : "";
+            var b = RegistryKey.OpenBaseKey(h, RegistryView.Registry64);
+            if (rest.Length == 0) return b;
+            try { return b.OpenSubKey(rest, write); } finally { b.Dispose(); }
+        }
+        public bool KeyExists(string key) { try { using (var k = Open(key, false)) return k != null; } catch { return false; } }
+        public List<string> SubKeys(string key) { try { using (var k = Open(key, false)) return k == null ? new List<string>() : k.GetSubKeyNames().ToList(); } catch { return new List<string>(); } }
+        public List<string> ValueNames(string key) { try { using (var k = Open(key, false)) return k == null ? new List<string>() : k.GetValueNames().ToList(); } catch { return new List<string>(); } }
+        public RegValue Get(string key, string name)
+        {
+            try
+            {
+                using (var k = Open(key, false))
+                {
+                    if (k == null) return null;
+                    var o = k.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames); if (o == null) return null;
+                    switch (k.GetValueKind(name))
+                    {
+                        case RegistryValueKind.String: return RegValue.S((string)o);
+                        case RegistryValueKind.ExpandString: return RegValue.X((string)o);
+                        case RegistryValueKind.DWord: return RegValue.D((uint)(int)o);
+                        case RegistryValueKind.QWord: return RegValue.Q((long)o);
+                        case RegistryValueKind.MultiString: return RegValue.M((string[])o);
+                        case RegistryValueKind.Binary: return RegValue.B((byte[])o);
+                        default: return new RegValue { Kind = RegKind.None, Bin = o as byte[] ?? new byte[0] };
+                    }
+                }
+            }
+            catch { return null; }
+        }
+        public void DeleteKey(string key)
+        {
+            var k = key.TrimEnd('\\'); var parent = k.Substring(0, k.LastIndexOf('\\')); var leaf = k.Substring(k.LastIndexOf('\\') + 1);
+            using (var p = Open(parent, true)) { if (p == null) throw new InvalidOperationException("parent key missing"); p.DeleteSubKeyTree(leaf, false); }
+        }
+        public void DeleteValue(string key, string name) { using (var k = Open(key, true)) { if (k == null) throw new InvalidOperationException("key missing"); k.DeleteValue(name, false); } }
+        public void Import(string regFile)
+        {
+            string err; var code = new RealProcesses().Run(new ProcSpec { Exe = "reg.exe", Args = "import \"" + regFile + "\"", Hidden = true, TimeoutMs = 60000 }, null, out err);
+            if (code != 0) throw new InvalidOperationException(err ?? "reg import failed");
+        }
+    }
+
+    public class RealFs : IFileSystem
+    {
+        public bool DirExists(string path) { return Directory.Exists(path); }
+        public bool FileExists(string path) { return File.Exists(path); }
+        public List<string> Dirs(string path)
+        {
+            var l = new List<string>();
+            try { foreach (var d in new DirectoryInfo(path).EnumerateDirectories()) { try { if ((d.Attributes & FileAttributes.ReparsePoint) == 0) l.Add(d.FullName); } catch { } } } catch { }
+            return l;
+        }
+        public List<string> Files(string path) { try { return Directory.EnumerateFiles(path).ToList(); } catch { return new List<string>(); } }
+        public List<string> FilesDeep(string path, string ext, int max)
+        {
+            var l = new List<string>(); var stack = new Stack<string>(); stack.Push(path);
+            while (stack.Count > 0 && l.Count < max)
+            {
+                var d = stack.Pop();
+                try { l.AddRange(Directory.EnumerateFiles(d, "*" + ext)); } catch { }
+                foreach (var s in Dirs(d)) stack.Push(s);
+            }
+            return l.Take(max).ToList();
+        }
+        public long Size(string path, int maxFiles)
+        {
+            try
+            {
+                if (File.Exists(path)) return new FileInfo(path).Length;
+                long total = 0; int n = 0; var stack = new Stack<DirectoryInfo>(); stack.Push(new DirectoryInfo(path));
+                while (stack.Count > 0)
+                {
+                    var d = stack.Pop();
+                    try { foreach (var f in d.EnumerateFiles()) { total += f.Length; if (++n > maxFiles) return -1; } } catch { }
+                    try { foreach (var s in d.EnumerateDirectories()) if ((s.Attributes & FileAttributes.ReparsePoint) == 0) stack.Push(s); } catch { }
+                }
+                return total;
+            }
+            catch { return -1; }
+        }
+        public DateTime? Created(string path) { try { return Directory.Exists(path) ? Directory.GetCreationTime(path) : File.Exists(path) ? File.GetCreationTime(path) : (DateTime?)null; } catch { return null; } }
+        public string ShortcutTarget(string lnk)
+        {
+            object sh = null, sc = null;
+            try
+            {
+                var t = Type.GetTypeFromProgID("WScript.Shell"); sh = Activator.CreateInstance(t);
+                sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { lnk });   // reads only (nothing is saved)
+                var target = sc.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, sc, null) as string;
+                return string.IsNullOrEmpty(target) ? null : target;
+            }
+            catch { return null; }
+            finally { if (sc != null) Marshal.ReleaseComObject(sc); if (sh != null) Marshal.ReleaseComObject(sh); }
+        }
+        // IFileOperation delete with "recycle" + "warn before anything would be destroyed for good" (on an STA thread)
+        public string Recycle(IList<string> paths)
+        {
+            string err = null;
+            var t = new Thread(() =>
+            {
+                IFileOperation op = null; var held = new List<object>();
+                try
+                {
+                    op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09")));
+                    op.SetOperationFlags(0x40 | 0x10 | 0x4000 | 0x200 | 0x80000);   // ALLOWUNDO | NOCONFIRMATION | WANTNUKEWARNING | NOCONFIRMMKDIR | FOFX_RECYCLEONDELETE
+                    foreach (var p in paths)
+                    {
+                        IShellItem it; var g = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+                        if (SHCreateItemFromParsingName(p, IntPtr.Zero, ref g, out it) != 0 || it == null) continue;
+                        held.Add(it); op.DeleteItem(it, IntPtr.Zero);
+                    }
+                    var hr = op.PerformOperations();
+                    if (hr != 0) err = "Windows said 0x" + hr.ToString("X8");
+                    else if (op.GetAnyOperationsAborted()) err = "Stopped before everything went to the Recycle Bin.";
+                }
+                catch (Exception e) { err = e.Message; }
+                finally { foreach (var h in held) Marshal.ReleaseComObject(h); if (op != null) Marshal.ReleaseComObject(op); }
+            });
+            t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start(); t.Join();
+            return err;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        static extern int SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
+    }
+
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IShellItem
+    {
+        void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        void GetParent(out IShellItem ppsi);
+        void GetDisplayName(uint sigdn, out IntPtr name);
+        void GetAttributes(uint mask, out uint attrs);
+        void Compare(IShellItem psi, uint hint, out int order);
+    }
+    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IFileOperation
+    {
+        uint Advise(IntPtr sink);
+        void Unadvise(uint cookie);
+        void SetOperationFlags(uint flags);
+        void SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string msg);
+        void SetProgressDialog(IntPtr dlg);
+        void SetProperties(IntPtr props);
+        void SetOwnerWindow(IntPtr hwnd);
+        void ApplyPropertiesToItem(IShellItem item);
+        void ApplyPropertiesToItems(IntPtr items);
+        void RenameItem(IShellItem item, [MarshalAs(UnmanagedType.LPWStr)] string newName, IntPtr sink);
+        void RenameItems(IntPtr items, [MarshalAs(UnmanagedType.LPWStr)] string newName);
+        void MoveItem(IShellItem item, IShellItem dest, [MarshalAs(UnmanagedType.LPWStr)] string newName, IntPtr sink);
+        void MoveItems(IntPtr items, IShellItem dest);
+        void CopyItem(IShellItem item, IShellItem dest, [MarshalAs(UnmanagedType.LPWStr)] string copyName, IntPtr sink);
+        void CopyItems(IntPtr items, IShellItem dest);
+        void DeleteItem(IShellItem item, IntPtr sink);
+        void DeleteItems(IntPtr items);
+        void NewItem(IShellItem destFolder, uint attrs, [MarshalAs(UnmanagedType.LPWStr)] string name, [MarshalAs(UnmanagedType.LPWStr)] string template, IntPtr sink);
+        [PreserveSig] int PerformOperations();
+        [return: MarshalAs(UnmanagedType.Bool)] bool GetAnyOperationsAborted();
+    }
+
+    public class RealServices : IServices
+    {
+        const string Root = @"HKLM\SYSTEM\CurrentControlSet\Services";
+        public List<ServiceInfo> All()
+        {
+            var reg = new RealRegistry(); var l = new List<ServiceInfo>();
+            foreach (var n in reg.SubKeys(Root))
+            {
+                var k = Root + "\\" + n; var type = reg.Get(k, "Type"); if (type == null || type.Kind != RegKind.DWord) continue;
+                var start = reg.Get(k, "Start"); var img = reg.Get(k, "ImagePath"); var dn = reg.Get(k, "DisplayName"); var dll = reg.Get(k + @"\Parameters", "ServiceDll");
+                l.Add(new ServiceInfo { Name = n, Type = (int)type.Num, Start = start == null ? 3 : (int)start.Num, ImagePath = img == null ? null : img.Text,
+                    DisplayName = dn == null || (dn.Text ?? "").StartsWith("@") ? null : dn.Text, ServiceDll = dll == null ? null : dll.Text });
+            }
+            return l;
+        }
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenSCManager(string machine, string db, uint access);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenService(IntPtr scm, string name, uint access);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ChangeServiceConfig(IntPtr svc, uint type, uint start, uint error, string path, string group, IntPtr tag, string deps, string user, string pwd, string display);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool DeleteService(IntPtr svc);
+        [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr h);
+        static void With(string name, uint access, Func<IntPtr, bool> f)
+        {
+            var scm = OpenSCManager(null, null, 0x1); if (scm == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+            try
+            {
+                var s = OpenService(scm, name, access); if (s == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+                try { if (!f(s)) throw new System.ComponentModel.Win32Exception(); } finally { CloseServiceHandle(s); }
+            }
+            finally { CloseServiceHandle(scm); }
+        }
+        const uint NoChange = 0xFFFFFFFF;
+        public void Disable(string name) { With(name, 0x2, s => ChangeServiceConfig(s, NoChange, 4, NoChange, null, null, IntPtr.Zero, null, null, null, null)); }
+        public void Delete(string name) { With(name, 0x10000, s => DeleteService(s)); }
+    }
+
+    public class RealTasks : ITasks
+    {
+        static dynamic Service() { dynamic s = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")); s.Connect(); return s; }
+        public List<TaskInfo> All()
+        {
+            var l = new List<TaskInfo>();
+            try { dynamic s = Service(); Walk(s.GetFolder("\\"), l, 0); } catch { }
+            return l;
+        }
+        static void Walk(dynamic folder, List<TaskInfo> l, int depth)
+        {
+            if (depth > 12) return;
+            try
+            {
+                foreach (dynamic t in folder.GetTasks(1))
+                {
+                    try
+                    {
+                        string cmd = null, args = null;
+                        foreach (dynamic a in t.Definition.Actions) { if ((int)a.Type == 0) { cmd = a.Path; args = a.Arguments; break; } }
+                        l.Add(new TaskInfo { Path = t.Path, Command = cmd, Arguments = args, Enabled = t.Enabled });
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            try { foreach (dynamic f in folder.GetFolders(0)) Walk(f, l, depth + 1); } catch { }
+        }
+        static void Split(string path, out string folder, out string name) { var i = path.LastIndexOf('\\'); folder = i <= 0 ? "\\" : path.Substring(0, i); name = path.Substring(i + 1); }
+        public string Xml(string path) { try { string f, n; Split(path, out f, out n); dynamic s = Service(); return s.GetFolder(f).GetTask(n).Xml; } catch { return null; } }
+        public void Delete(string path) { string f, n; Split(path, out f, out n); dynamic s = Service(); s.GetFolder(f).DeleteTask(n, 0); }
+    }
+
+    public class RealPackages : IPackages
+    {
+        static string Ps(string script, int timeoutMs)
+        {
+            var enc = Convert.ToBase64String(Encoding.Unicode.GetBytes("[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script));
+            var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + enc) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8 };
+            using (var p = Process.Start(psi))
+            {
+                var outTask = p.StandardOutput.ReadToEndAsync(); p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return null; }
+                return outTask.Result;
+            }
+        }
+        public List<PackageInfo> All()
+        {
+            var json = Ps("Get-AppxPackage | Select-Object Name,PackageFullName,PackageFamilyName,Publisher,@{n='Ver';e={\"$($_.Version)\"}},InstallLocation,IsFramework,IsResourcePackage,NonRemovable,@{n='Sig';e={\"$($_.SignatureKind)\"}} | ConvertTo-Json -Compress -Depth 2", 60000);
+            return Parse(json);
+        }
+        public static List<PackageInfo> Parse(string json)
+        {
+            var l = new List<PackageInfo>();
+            if (string.IsNullOrWhiteSpace(json)) return l;
+            var o = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 }.DeserializeObject(json.Trim());
+            var arr = o as object[]; if (arr == null && o is Dictionary<string, object>) arr = new[] { o };
+            if (arr == null) return l;
+            foreach (var x in arr.OfType<Dictionary<string, object>>())
+            {
+                Func<string, string> s = k => { object v; return x.TryGetValue(k, out v) && v != null ? v.ToString() : null; };
+                Func<string, bool> b = k => { object v; return x.TryGetValue(k, out v) && v is bool && (bool)v; };
+                l.Add(new PackageInfo { Name = s("Name"), FullName = s("PackageFullName"), FamilyName = s("PackageFamilyName"), Publisher = s("Publisher"), Version = s("Ver") ?? s("Version"),
+                    InstallLocation = s("InstallLocation"), IsFramework = b("IsFramework"), IsResource = b("IsResourcePackage"), NonRemovable = b("NonRemovable"), SignatureKind = s("Sig") });
+            }
+            return l;
+        }
+        public string Remove(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName) || !Regex.IsMatch(fullName, @"^[A-Za-z0-9._~\-]+$")) return "not a package name";
+            var r = Ps("try { Remove-AppxPackage -Package '" + fullName + "' -ErrorAction Stop; 'ok' } catch { 'error ' + $_.Exception.Message }", 10 * 60000);
+            if (r == null) return "it took too long";
+            r = r.Trim(); return r == "ok" ? null : r.StartsWith("error ") ? r.Substring(6) : r;
+        }
+    }
+
+    public class RealProcesses : IProcesses
+    {
+        public bool IsAdmin { get { try { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } catch { return false; } } }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder buf, ref int size);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        static string ImageOf(int pid)
+        {
+            var h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return null;   // PROCESS_QUERY_LIMITED_INFORMATION (works on elevated ones too)
+            try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; } finally { CloseHandle(h); }
+        }
+        public int Run(ProcSpec spec, Func<bool> stop, out string error)
+        {
+            error = null; Process p;
+            var started = DateTime.Now.AddSeconds(-2);
+            try
+            {
+                var psi = new ProcessStartInfo(spec.Exe, spec.Args ?? "") { UseShellExecute = spec.ShellExecute };
+                if (spec.Hidden) { psi.CreateNoWindow = true; psi.WindowStyle = ProcessWindowStyle.Hidden; }
+                try { psi.WorkingDirectory = Path.GetDirectoryName(spec.Exe) ?? ""; if (!Directory.Exists(psi.WorkingDirectory)) psi.WorkingDirectory = ""; } catch { }
+                p = Process.Start(psi);
+                if (p == null) { error = "it didn't start"; return -1; }
+            }
+            catch (System.ComponentModel.Win32Exception e) { error = e.NativeErrorCode == 1223 ? "the admin prompt was cancelled" : e.Message; return -1; }
+            catch (Exception e) { error = e.Message; return -1; }
+            var until = DateTime.Now.AddMilliseconds(spec.TimeoutMs);
+            while (!p.WaitForExit(250)) { if ((stop != null && stop()) || DateTime.Now > until) { error = "stopped waiting"; return -2; } }
+            int code = p.ExitCode;
+            // NSIS / Inno uninstallers copy themselves to %TEMP% and exit at once: wait for anything started since from those folders
+            if (spec.WaitDirs != null && spec.WaitDirs.Count > 0)
+            {
+                Thread.Sleep(600);
+                while (DateTime.Now < until && !(stop != null && stop()))
+                {
+                    bool any = false;
+                    foreach (var x in Process.GetProcesses())
+                    {
+                        try
+                        {
+                            if (x.Id == Process.GetCurrentProcess().Id) continue;
+                            DateTime st; try { st = x.StartTime; } catch { st = DateTime.Now; }
+                            if (st < started) continue;
+                            var img = ImageOf(x.Id); if (img == null) continue;
+                            if (spec.WaitDirs.Any(d => PathX.Inside(img, d))) { any = true; break; }
+                        }
+                        catch { }
+                        finally { x.Dispose(); }
+                    }
+                    if (!any) break;
+                    Thread.Sleep(700);
+                }
+            }
+            return code;
+        }
+        public string RestorePoint(string description)
+        {
+            var d = Regex.Replace(description ?? "Hallow Uninstall", "[^A-Za-z0-9 ._:()-]", "");
+            string err;
+            var enc = Convert.ToBase64String(Encoding.Unicode.GetBytes("Checkpoint-Computer -Description '" + d + "' -RestorePointType APPLICATION_UNINSTALL -ErrorAction Stop"));
+            var code = Run(new ProcSpec { Exe = "powershell.exe", Args = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + enc, Hidden = true, TimeoutMs = 5 * 60000 }, null, out err);
+            return code == 0 ? null : (err ?? "Windows didn't make a restore point (System Protection may be off, or one was made in the last 24 hours).");
+        }
+    }
+
+    // ---- running an app's own uninstaller (or msiexec / Remove-AppxPackage)
+    public static class AppUninstaller
+    {
+        public static ProcSpec Spec(InstalledApp a, bool silent, EnvPaths env)
+        {
+            if (a.IsMsi && a.ProductCode != null)
+                return new ProcSpec { Exe = Path.Combine(env.Windows, "System32", "msiexec.exe"), Args = "/x " + a.ProductCode + (silent ? " /qb /norestart" : ""), ShellExecute = true };
+            var cmd = silent && !string.IsNullOrWhiteSpace(a.QuietUninstallString) ? a.QuietUninstallString : a.UninstallString;
+            if (string.IsNullOrWhiteSpace(cmd)) return null;
+            string exe, args; PathX.SplitCommand(env.Expand(cmd), out exe, out args);
+            if (exe == null) return null;
+            var s = new ProcSpec { Exe = exe, Args = args, ShellExecute = true };
+            if (env.Temp != null) s.WaitDirs.Add(env.Temp);
+            s.WaitDirs.AddRange(a.Folders(env));
+            return s;
+        }
+        // null = the uninstaller ran (whether it removed everything is checked after)
+        public static string Run(Layers l, InstalledApp a, bool silent, Func<bool> stop)
+        {
+            if (a.IsStore) return l.Pkgs.Remove(a.PackageFullName);
+            var spec = Spec(a, silent, l.Env); if (spec == null) return "It has no uninstaller.";
+            string err; var code = l.Proc.Run(spec, stop, out err);
+            if (code == -1) return "The uninstaller didn't start: " + err;
+            if (code == -2) return null;   // you stopped waiting
+            if (code == 1602) return "The uninstall was cancelled.";
+            return null;
+        }
+        public static bool StillInstalled(Layers l, InstalledApp a)
+        {
+            if (a.IsStore) return l.Pkgs.All().Any(p => p.FullName == a.PackageFullName);
+            if (!l.Reg.KeyExists(a.Id)) return false;
+            var root = a.Id.Substring(0, a.Id.LastIndexOf('\\'));
+            return Inventory.Read(l.Reg, a.Id, a.Id.Substring(root.Length + 1), a.Source) != null;
+        }
+    }
+}

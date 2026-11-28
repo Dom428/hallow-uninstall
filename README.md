@@ -1,0 +1,159 @@
+# Hallow Uninstall
+
+Removes apps completely, leftovers included - and finds what Windows forgot. Part of the Hallow family (Windows 11, .NET Framework 4.8,
+nothing to install).
+
+Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list, yet its folder (`C:\Program Files\BlueStacks_nxt`) and
+its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
+that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
+
+## Features
+
+**Installed** - every app Windows knows:
+- desktop apps from all three Uninstall lists (HKLM 64-bit, HKLM 32-bit = `WOW6432Node`, HKCU), hidden the way Windows hides them
+  (no name, `SystemComponent`, `ParentKeyName`, updates / KB entries), MSI products recognised (`WindowsInstaller` or `MsiExec /X{code}`);
+- Store / MSIX apps (read with `Get-AppxPackage`; frameworks and resource packages left out, Windows' own packages listed as "part of
+  Windows" and never removable);
+- icon (the app's `DisplayIcon`), publisher, version, size (`EstimatedSize`), install date, **last used** (from UserAssist, Explorer's own
+  launch counter - read only; launches of updaters / uninstallers don't count);
+- search (name or publisher, Ctrl+F), sort (name, biggest, newest install, least used, publisher), filters (Big 500 MB+, Recent 30 days,
+  Unused 90 days, Desktop / Store apps, one publisher).
+
+**Uninstall** - one app, start to finish:
+1. runs its own `UninstallString` (its `QuietUninstallString` only when you tick **Silent**), MSI through `msiexec /x {code}` (`/qb
+   /norestart` when silent), Store apps through `Remove-AppxPackage` (Windows' PackageManager) for your account;
+2. waits for it - including the copies NSIS / Inno uninstallers start from `%TEMP%` and exit early from - with **Stop waiting** if it's
+   done but Hallow still waits;
+3. checks Windows no longer lists it (if it does: "It's still installed" - you can still look, nothing is ticked);
+4. scans for **leftovers** and shows them grouped, with tick boxes, confidence and the reason. Only high-confidence ones are ticked.
+
+**Orphans** - what Windows forgot, each with a confidence and a reason:
+- folders in Program Files, Program Files (x86), `%LOCALAPPDATA%\Programs` and ProgramData that no installed app owns ("its folder has no
+  installed app", "an empty folder with no installed app"); a vendor folder with an installed app inside is looked into instead
+  (`Vendor\OldProduct`);
+- **kernel drivers and services** whose file is in such a folder ("its folder has no installed app - and it still loads at every start"),
+  or whose file is missing ("its file is missing");
+- scheduled tasks and Run / RunOnce entries (HKCU, HKLM, HKLM 32-bit) pointing into an orphan folder or at a missing file;
+- nothing is ticked for you here; **Tick all high-confidence** does it in one click.
+
+**History and undo** - every removal is listed with what was removed (and what couldn't be): **Restore registry backup** puts back the
+keys and startup entries in one click (`reg import` of Hallow's own backups; services and drivers come back after a restart), and the
+files and folders are in the Recycle Bin under their original paths (**Open Recycle Bin**).
+
+## How leftovers are found
+
+After the uninstaller ran, Hallow compares what's left against the app as it was (its `InstallLocation`, the folders of its
+`DisplayIcon` / uninstaller, its name and publisher) and against **everything still installed**:
+
+| What | Where | Confidence |
+|---|---|---|
+| its install folder / the folder its uninstaller or icon was in | anywhere (not Windows, not a shared root) | High |
+| a folder named exactly after the app (`Glimmer Photo` for "Glimmer Photo 4", versions and "(x64)" ignored) | Program Files (x86), `AppData\Local\Programs`, ProgramData, AppData Roaming / Local / LocalLow | High |
+| `Publisher\App` folders | same places | High |
+| a folder named after it in **Documents** (may hold your saves / projects) | Documents | Medium |
+| a folder whose name only starts like the app's | same places | Medium |
+| the publisher's folder itself, when it holds nothing else and no other app of that publisher is installed | same places | Medium |
+| `Software\App`, `Software\Publisher\App` keys | HKCU, HKLM, HKLM 32-bit | High (exact) / Medium (starts like) |
+| Windows' Uninstall entry, when its uninstaller left it | | High |
+| services / kernel drivers, scheduled tasks, Run / RunOnce entries, shortcuts (Start menu, Desktop) pointing into its folders | | High |
+| the same, only named after it, whose file is missing | | Medium |
+
+A Start menu folder named after the app whose shortcuts all point into it is offered as one item.
+
+**Never offered** (and refused again by the step that removes):
+- anything inside Windows (System32, drivers, WinSxS ...), a drive, a profile, or the shared roots themselves (Program Files, ProgramData,
+  AppData, `Start Menu\Programs`, Desktop, Documents, Temp);
+- `Common Files`, `WindowsApps`, Microsoft folders, and **shared vendor folders** (`Microsoft`, `Intel`, `NVIDIA`, `AMD`, `Google`,
+  `Mozilla`, `Steam`, `Epic Games` ...) - those never as a folder; inside them only the app's exact `InstallLocation`;
+- another installed app's folder, a folder that contains one, and any folder or key whose name fits another installed app;
+- `Software\Microsoft`, `Classes`, `Policies`, `WOW6432Node` itself and other shared keys; only Run / RunOnce values;
+- services and drivers whose file is in Windows and exists; tasks under `\Microsoft\`;
+- Hallow Uninstall's own data.
+
+**Games and anti-cheat.** Anti-cheat drivers and services (EasyAntiCheat, BattlEye, Riot Vanguard, ACE, Denuvo Anti-Cheat, EA
+AntiCheat, FACEIT, PunkBuster, nProtect GameGuard, XIGNCODE3, mhyprot, ESEA, Ricochet, EQU8) are recognised by service name and folder.
+While their game is installed - or, for the shared ones, any game launcher (Steam, Epic, EA app, Ubisoft Connect, Battle.net, GOG
+Galaxy, Riot Client ...) or a game folder carrying them - they are **not offered at all** (the Orphans page says how many are
+protected). When their game seems gone they appear **only under "Advanced: anti-cheat drivers"**, which you have to open, never ticked,
+labelled "Anti-cheat".
+
+## Safety
+
+This app deletes things, so:
+
+- **Files and folders go to the Recycle Bin** (the shell's `IFileOperation` with "recycle" and "warn before destroying"). There is no
+  permanent-delete step anywhere. If the Recycle Bin refuses, the item stays and History says so.
+- **Registry keys and startup values are exported to a .reg backup** (`%LOCALAPPDATA%\HallowUninstall\backups\<removal>\`) before
+  they're deleted; the step that deletes refuses if the backup didn't happen.
+- **Services and drivers**: their key is backed up, then **all are set to Disabled, then deleted** (Service Control Manager:
+  `ChangeServiceConfig` / `DeleteService`, like `sc config start= disabled` then `sc delete`). A driver that's loaded is gone after the
+  next restart. The step refuses if the service's ImagePath changed since the scan.
+- **Scheduled tasks**: their XML is saved next to the backups, then deleted.
+- **A restore point is offered** before each removal (ticked by default, Settings can change that). It needs admin, so it runs in the
+  helper; if Windows refuses (System Protection off, or one already made in the last 24 hours) the removal still runs and History says
+  no restore point was made.
+- **One admin prompt per removal batch, only when you press Remove.** The app runs as you (`asInvoker` manifest). Steps that need
+  admin (HKLM, services, drivers, tasks, Program Files / ProgramData) are written to an explicit list in
+  `%LOCALAPPDATA%\HallowUninstall\plans`, and `HallowUninstall.exe --helper <list> <sha256>` is started with Windows' admin prompt. The
+  helper refuses a list outside that folder or whose hash doesn't match, runs only the admin steps on it, re-checks every one against
+  the same safety rules (it may refuse; it never adds anything), writes a result file and exits. HKCU keys and your own folders are then
+  removed by the app itself, as you.
+- Restoring a backup only accepts Hallow's own backups whose keys are ones Hallow is allowed to remove.
+
+## Family
+
+- Pipe `HallowFamily.Uninstall.<user>` (this user only, never the network) and `HallowUninstall.exe --cmd <line>`:
+  `ping`, `status`, `open [installed|orphans|history|settings]`, `menu`, `invoke <id>` (installed / orphans / history / rescan /
+  settings), `quit` (refused with `error busy removing` while an uninstall or removal runs).
+- `status.json` in `%APPDATA%\HallowUninstall`: counts and states only - `installedApps`, `storeApps`, `orphans`, `orphanFolders`,
+  `orphanDriversServices`, `orphanTasksStartup`, `antiCheatAdvanced`, `antiCheatProtected`, `historyEntries`, `scanning`, `busy`, `look`,
+  `lastCrash`. Never an app name, path or key.
+- `theme.json` light / dark + the Hallow accent (own accent: mint `#8FD3C8`); crash reports in `%APPDATA%\HallowUninstall\crashes` with
+  paths and registry keys scrubbed; updates from GitHub releases of `Dom428/hallow-uninstall` (asks first, checks SHA-256).
+- Per-monitor DPI v2 manifest; icons from the siblings' `Icons.g.cs` (`tools\gen-icons.ps1`); app icon `tools\make-icon.ps1`.
+
+**What Hallow Hub needs** (not done here): add `"Uninstall"` to `Family.Newer` and `Family.Windowed` (no tray; it starts with its
+window), the FamilyPage icon `broom` (or `trash-can`), the description "Removes apps completely, leftovers included", the status
+fields `running b, installedApps n, orphans n, orphanDriversServices n, historyEntries n, busy b`, and `Uninstall` in `WithSettings`
+(its pipe takes `open settings`).
+
+**What Hallow Setup needs**: a `HallowApp { Name = "Uninstall", Icon = "broom", Desc = "Removes apps completely, leftovers included -
+finds drivers, services and folders Windows forgot" }`, `NoTray` true (windowed). Its uninstall should ask `--cmd quit` first and, on
+`error busy removing`, tell the user to wait rather than kill it. Exe: `%LOCALAPPDATA%\Programs\Hallow Uninstall\HallowUninstall.exe`.
+Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\HallowUninstall`).
+
+## Honest limits (vs Revo Uninstaller / Bulk Crap Uninstaller)
+
+- **No install monitoring / tracing.** Revo's "traced" mode logs what an installer writes; Hallow only looks afterwards, by names, paths
+  and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
+  shared DLLs) are not found - deliberately: `Classes` is never touched.
+- **No bulk uninstall** yet (BCU's strength): one app at a time. No forced uninstall of an app whose uninstaller is broken beyond
+  "scan for leftovers anyway" (the Windows entry itself is offered as a leftover then).
+- **No deep file search** of the whole disk; only the usual places (Program Files x2, `AppData\Local\Programs`, ProgramData, AppData
+  Roaming / Local / LocalLow, Documents, Start menu, Desktop).
+- **Store apps**: removed for your account only (not provisioned for new users); their sizes and install dates aren't shown; publisher
+  display names of Store-signed apps are often just an ID.
+- **"Last used"** is only what UserAssist recorded (apps started from Start / Explorer / shortcuts); apps started by launchers or services
+  show "-". "Unused" is an estimate.
+- **Orphan folders in ProgramData** are often data or licences of apps installed under a different name: they're Medium and never ticked.
+  Matching is conservative: a folder named like an installed app's name or publisher is never called an orphan, so some real orphans
+  are missed rather than the other way round.
+- **Anti-cheat**: a game installed without an Uninstall entry and without a known launcher can make its anti-cheat look "gone" - that's
+  why such drivers are only under Advanced and never ticked.
+- **Restore points**: Windows makes at most one per 24 hours by default and needs System Protection on.
+- Running drivers can't be unloaded; they're gone after a restart.
+
+## Build and test
+
+```powershell
+.\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
+tests\UninstallTests.exe  # 238 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
+.\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 880 px, from a made-up PC (Demo.cs)
+.\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
+```
+
+Test mode: `HALLOW_UNINSTALL_TESTDIR=<folder>` - data, backups, plans and a `fake-world.json` live there; the real layers refuse to exist,
+and the helper is started without an admin prompt. Everything outside lives behind small interfaces (`Layers.cs`: registry, file system,
+services, tasks, packages, processes) so the logic is tested on fakes (`Fakes.cs`).
+
+Icons: Font Awesome Free by Fonticons, Inc. (CC BY 4.0).
