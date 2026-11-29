@@ -7,6 +7,10 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.2.1
+
+- Update prompts show the full version number (e.g. v1.4.1).
+
 ## What's new in 1.2
 
 - **Bulk uninstall**: tick several apps on Installed (or Space on the row the arrow keys are on) and press **Uninstall N apps**. A review

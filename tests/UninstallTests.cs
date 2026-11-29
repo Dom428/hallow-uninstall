@@ -61,6 +61,7 @@ namespace HallowUninstall.Tests
             Family.Stopping = true;
             Cleanup();
             Console.WriteLine();
+            Ok(Updater.Ver(new Version(1, 4)) == "1.4" && Updater.Ver(new Version(1, 4, 1)) == "1.4.1" && Updater.Ver(new Version(1, 4, 0)) == "1.4", "1.2.1: update prompts show the full version number (1.4 -> 1.4, 1.4.1 -> 1.4.1, 1.4.0 -> 1.4)");
             Console.WriteLine(pass + " passed, " + fail + " failed");
             return fail == 0 ? 0 : 1;
         }
@@ -802,7 +803,7 @@ namespace HallowUninstall.Tests
             Family.Stopping = false; Family.Serve("Uninstall", c.Command);
             Func<string, string> send = line => { string reply = null; var t = new Thread(() => reply = Family.Send("Uninstall", line, 15000)); t.Start(); Pump(() => !t.IsAlive, 20000); return reply; };
             Ok(Family.PipeName("Uninstall").StartsWith("HallowFamily.Uninstall." + Environment.UserName) && Family.PipeName("Uninstall").Contains(".test"), "pipe name: HallowFamily.Uninstall.<user> (+ a test suffix in test mode)");
-            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"1.2\""), "ping");
+            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"" + Program.Version + "\""), "ping");
             var st = send("status");
             Ok(st != null && st.StartsWith("ok ") && st.Contains("\"installedApps\":") && st.Contains("\"orphanDriversServices\":") && st.Contains("\"historyEntries\":1"), "status: counts");
             var menu = send("menu");

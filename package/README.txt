@@ -1,4 +1,7 @@
-HALLOW UNINSTALL 1.2 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.2.1 - removes apps completely, leftovers included
+
+NEW IN 1.2.1
+- Update prompts show the full version number (e.g. v1.4.1).
 
 NEW IN 1.2: BULK UNINSTALL. Tick several apps and press "Uninstall N apps". Review them first (sizes, which uninstall quietly,
 which ask for admin, which are running), then their uninstallers run one after another - quietly where the app allows it - with

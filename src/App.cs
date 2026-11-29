@@ -23,14 +23,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.2";
+        public const string Version = "1.2.1";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -380,7 +380,7 @@ namespace HallowUninstall
                     S.LastUpdateCheck = DateTime.Now.ToString("s"); S.Save();
                     if (r == null) { if (manual) UpdateText = "Couldn't reach GitHub - try again later."; }
                     else if (!Updater.IsNewer(r)) { if (manual) UpdateText = "You have the newest version (v" + Program.Version + ")."; }
-                    else { pending = r; UpdateText = "Hallow Uninstall v" + r.Version.ToString(2) + " is available."; if (!manual) Message = UpdateText + " Settings > About installs it."; }
+                    else { pending = r; UpdateText = "Hallow Uninstall v" + Updater.Ver(r.Version) + " is available."; if (!manual) Message = UpdateText + " Settings > About installs it."; }
                     Fire();
                 }));
             }) { IsBackground = true }.Start();
@@ -390,7 +390,7 @@ namespace HallowUninstall
         {
             if (pending == null) return;
             if (Busy) { AskDialog.Tell(owner, "Update Hallow Uninstall", "An uninstall or removal is still running - update when it's done."); return; }
-            if (!AskDialog.Confirm(owner, "Install Hallow Uninstall v" + pending.Version.ToString(2) + " now?", "It downloads from GitHub, checks the file, and reopens by itself.", "Update now", false)) return;
+            if (!AskDialog.Confirm(owner, "Install Hallow Uninstall v" + Updater.Ver(pending.Version) + " now?", "It downloads from GitHub, checks the file, and reopens by itself.", "Update now", false)) return;
             var r = pending; UpdateText = "Updating..."; Fire();
             new Thread(() => { var err = Updater.Install(r); ui.BeginInvoke(new Action(() => { UpdateText = err ?? "Installing - Hallow Uninstall reopens by itself."; Fire(); })); }) { IsBackground = true }.Start();
         }
