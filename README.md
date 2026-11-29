@@ -7,6 +7,27 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.2
+
+- **Bulk uninstall**: tick several apps on Installed (or Space on the row the arrow keys are on) and press **Uninstall N apps**. A review
+  lists them with sizes, which uninstall quietly and which open their own window, which will bring up Windows' admin prompt, and which
+  are running right now. Their uninstallers then run one after another - quietly where the app has a quiet uninstall (MSI `/qb`,
+  `QuietUninstallString`, Store apps), its own window otherwise - with live progress per app. **Skip** an app or **Cancel the rest** at
+  any time; both take effect between apps, never in the middle of one. No uninstaller starts while a full-screen game (or anything
+  full-screen) runs: the batch pauses and goes on when the game closes.
+- **One leftover review** at the end for every app that uninstalled, grouped by app, with the same rules as one app: only high-confidence
+  leftovers ticked, anti-cheat only under Advanced and never ticked, nothing of an app that's still installed. Removing them is one plan,
+  so Windows asks for admin **once for the whole batch**.
+- **Results, explained**: a summary per app - uninstalled, restart needed, needs admin (the prompt was cancelled), its uninstaller failed
+  (with the exit code), in use (close X), cancelled in its own window, or still listed - and a **History entry per app**, holding the
+  leftovers removed for it (its registry backup restores on its own).
+- **Skip to leftovers** (forced uninstall) for an app whose uninstaller is missing or broken: straight to its leftovers, nothing ticked.
+  Apps with no uninstaller at all show **Leftovers** instead of a greyed-out Uninstall.
+- **Export the app list** (More > Export the app list (CSV)...): the list as filtered now - names, publishers, versions, sizes, dates,
+  kind, silent uninstall yes / no. Never a path.
+- A **Silent uninstall** filter, and keyboard: arrows move along the list, Space ticks, Delete uninstalls (the ticked apps, or that row).
+- New setting: "Bulk uninstall: use each app's quiet uninstall where it has one" (on). `status.json` gains `bulkQueue` (a count).
+
 ## What's new in 1.1
 
 - A cleaner, calmer look matching Hallow Hub: text tabs on top (Installed, Orphans, History) with Rescan, a "..." More menu and
@@ -23,7 +44,7 @@ that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box
 - icon (the app's `DisplayIcon`), publisher, version, size (`EstimatedSize`), install date, **last used** (from UserAssist, Explorer's own
   launch counter - read only; launches of updaters / uninstallers don't count);
 - search (name or publisher, Ctrl+F), sort (name, biggest, newest install, least used, publisher), filters (Big 500 MB+, Recent 30 days,
-  Unused 90 days, Desktop / Store apps, one publisher).
+  Unused 90 days, Desktop / Store apps, Silent uninstall, one publisher); tick boxes for a bulk uninstall; export as CSV.
 
 **Uninstall** - one app, start to finish:
 1. runs its own `UninstallString` (its `QuietUninstallString` only when you tick **Silent**), MSI through `msiexec /x {code}` (`/qb
@@ -112,8 +133,8 @@ This app deletes things, so:
   `ping`, `status`, `open [installed|orphans|history|settings]`, `menu`, `invoke <id>` (installed / orphans / history / rescan /
   settings), `quit` (refused with `error busy removing` while an uninstall or removal runs).
 - `status.json` in `%APPDATA%\HallowUninstall`: counts and states only - `installedApps`, `storeApps`, `orphans`, `orphanFolders`,
-  `orphanDriversServices`, `orphanTasksStartup`, `antiCheatAdvanced`, `antiCheatProtected`, `historyEntries`, `scanning`, `busy`, `look`,
-  `lastCrash`. Never an app name, path or key.
+  `orphanDriversServices`, `orphanTasksStartup`, `antiCheatAdvanced`, `antiCheatProtected`, `historyEntries`, `scanning`, `busy`, `bulkQueue`
+  (1.2: apps still to uninstall in a running batch), `look`, `lastCrash`. Never an app name, path or key.
 - `theme.json` light / dark + the Hallow accent (own accent: mint `#8FD3C8`); crash reports in `%APPDATA%\HallowUninstall\crashes` with
   paths and registry keys scrubbed; updates from GitHub releases of `Dom428/hallow-uninstall` (asks first, checks SHA-256).
 - Per-monitor DPI v2 manifest; icons from the siblings' `Icons.g.cs` (`tools\gen-icons.ps1`); app icon `tools\make-icon.ps1`.
@@ -133,8 +154,9 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 - **No install monitoring / tracing.** Revo's "traced" mode logs what an installer writes; Hallow only looks afterwards, by names, paths
   and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
   shared DLLs) are not found - deliberately: `Classes` is never touched.
-- **No bulk uninstall** yet (BCU's strength): one app at a time. No forced uninstall of an app whose uninstaller is broken beyond
-  "scan for leftovers anyway" (the Windows entry itself is offered as a leftover then).
+- **Bulk uninstall runs each app's own uninstaller**, so each machine-wide one brings up Windows' own admin prompt (unless Hallow runs
+  as admin) - only the leftover removal is one prompt for the whole batch. Uninstallers without a quiet mode still need you to click
+  through them. Forced uninstall ("Skip to leftovers") never ticks anything, as Windows still lists the app.
 - **No deep file search** of the whole disk; only the usual places (Program Files x2, `AppData\Local\Programs`, ProgramData, AppData
   Roaming / Local / LocalLow, Documents, Start menu, Desktop).
 - **Store apps**: removed for your account only (not provisioned for new users); their sizes and install dates aren't shown; publisher
@@ -153,7 +175,7 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 
 ```powershell
 .\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
-tests\UninstallTests.exe  # 238 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
+tests\UninstallTests.exe  # 312 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
 .\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 860 px (the minimum), plus the confirmation dialogs, from a made-up PC (Demo.cs)
 .\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
 ```

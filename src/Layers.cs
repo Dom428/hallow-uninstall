@@ -5,7 +5,7 @@
 //   IServices    services and kernel drivers (read from the registry; disable / delete through the Service Control Manager)
 //   ITasks       scheduled tasks (Task Scheduler COM)
 //   IPackages    Store / MSIX apps (read: Get-AppxPackage, remove: Remove-AppxPackage = PackageManager.RemovePackageAsync)
-//   IProcesses   the apps' own uninstallers, msiexec, reg import, a restore point
+//   IProcesses   the apps' own uninstallers, msiexec, reg import, a restore point; is a full-screen game running, is an app in use
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -107,6 +107,8 @@ namespace HallowUninstall
         int Run(ProcSpec spec, Func<bool> stop, out string error);   // exit code; -1 + error when it didn't start
         string RestorePoint(string description);                    // null = made
         bool IsAdmin { get; }
+        bool FullScreenGame { get; }                                // v1.2: a full-screen game (or anything full-screen) is running now
+        List<string> RunningIn(IList<string> folders);              // v1.2: names of running programs started from these folders
     }
 
     // The folders that matter. Real: this PC's; fake: made-up but realistic strings (nothing is touched).

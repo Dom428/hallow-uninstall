@@ -1,4 +1,12 @@
-HALLOW UNINSTALL 1.1 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.2 - removes apps completely, leftovers included
+
+NEW IN 1.2: BULK UNINSTALL. Tick several apps and press "Uninstall N apps". Review them first (sizes, which uninstall quietly,
+which ask for admin, which are running), then their uninstallers run one after another - quietly where the app allows it - with
+progress for each. Skip an app or cancel the rest between apps. Nothing starts while a full-screen game is running. At the end:
+ONE leftover review for all of them (only the sure ones ticked, anti-cheat never) and one admin prompt to remove them. Every app
+gets its own History entry, and anything that failed is explained (needs admin, uninstaller failed, in use, restart needed).
+Also: "Skip to leftovers" for apps whose uninstaller is missing or broken, Export the app list (CSV), a "Silent uninstall"
+filter, and keyboard (arrows, Space ticks, Delete uninstalls).
 
 NEW IN 1.1: a cleaner, calmer look matching Hallow Hub (text tabs, a slim status bar, quieter lists and buttons).
 Remove and Uninstall stay clearly red.

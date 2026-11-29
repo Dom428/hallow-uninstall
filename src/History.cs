@@ -14,6 +14,7 @@ namespace HallowUninstall
     public class HistoryEntry
     {
         public string Id, Time, App, BackupDir, Problem;
+        public string Batch, Outcome, Why;   // v1.2 bulk uninstall: the batch, how its uninstaller went (BulkState) and why (BulkWhy); null for older entries
         public bool RestorePoint, Restored;
         public List<HistoryItem> Items = new List<HistoryItem>();
         public int Removed { get { return Items.Count(i => i.Ok && i.Op != Op.RestorePoint && !i.Op.StartsWith("export")); } }
@@ -58,6 +59,8 @@ namespace HallowUninstall
             Entries.Insert(0, e); Save();
             return e;
         }
+        // v1.2: a bulk uninstall's entries (one per app, in the batch's order, newest batch on top)
+        public void Add(IList<HistoryEntry> entries) { Entries.InsertRange(0, entries); Save(); }
         // the plan that puts an entry's registry backups back (null = nothing to restore)
         public RemovalPlan RestorePlan(HistoryEntry e)
         {

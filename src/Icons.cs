@@ -24,8 +24,10 @@ namespace HallowUninstall
             { "Tick all high-confidence", "square-check" }, { "Untick all", "xmark" }, { "Stop waiting", "hourglass-half" }, { "Show details", "chevron-down" }, { "Hide details", "chevron-right" },
             { "Skip leftovers", "xmark" }, { "Back", "chevron-right" }, { "Open the data folder", "folder-open" },
             { "More", "ellipsis" }, { "Remove", "broom" }, { "Restore", "rotate-left" }, { "Close anyway", "xmark" },
+            { "Skip", "ban" }, { "Skipped", "ban" }, { "Skip to leftovers", "broom" }, { "Leftovers", "broom" }, { "Cancel the rest", "xmark" }, { "Cancelling after this app", "hourglass-half" },
+            { "History", "clock-rotate-left" },
         };
-        static readonly string[][] Prefixes = { new[] { "Update", "download" }, new[] { "Remove ", "broom" } };
+        static readonly string[][] Prefixes = { new[] { "Update", "download" }, new[] { "Remove ", "broom" }, new[] { "Uninstall ", "trash-can" } };
         public static string ForLabel(string label)
         {
             if (string.IsNullOrEmpty(label)) return null;

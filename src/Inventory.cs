@@ -17,6 +17,7 @@ namespace HallowUninstall
         public string Name, Publisher, Version, InstallLocation, UninstallString, QuietUninstallString, DisplayIcon, ProductCode;
         public string Source;             // "HKLM 64-bit", "HKLM 32-bit", "HKCU", "Store"
         public bool IsMsi, IsStore, IsSystemPackage, NoRemove;
+        public bool NoUninstaller;        // v1.2: no uninstall string at all ("Skip to leftovers" is all it offers)
         public long SizeBytes = -1;
         public DateTime? Installed, LastUsed;
         public string PackageFullName, PackageFamily;
@@ -88,7 +89,7 @@ namespace HallowUninstall
             if (wi && a.ProductCode != null) a.IsMsi = true;
             var kb = N(reg, key, "EstimatedSize"); if (kb > 0) a.SizeBytes = kb * 1024;
             a.Installed = ParseDate(S(reg, key, "InstallDate"));
-            if (a.UninstallString == null && !a.IsMsi) a.NoRemove = true;   // nothing to run
+            if (a.UninstallString == null && !a.IsMsi) { a.NoRemove = true; a.NoUninstaller = true; }   // nothing to run
             return a;
         }
         public static DateTime? ParseDate(string s)

@@ -51,6 +51,10 @@ namespace HallowUninstall.Tests
                 HistoryAndUndo();
                 HelperProtocol();
                 UiFlow();
+                BulkPlanAndRun();
+                BulkLeftoversAndHistory();
+                BulkWindow();
+                KeyboardExportForced();
                 PipeAndStatus();
             }
             catch (Exception e) { fail++; Console.WriteLine("FAIL exception: " + e); }
@@ -604,6 +608,191 @@ namespace HallowUninstall.Tests
             Controller.Current = null;
         }
 
+        // ================================================================ v1.2 bulk uninstall (fake world only - the uninstallers are FakeEffects)
+        static InstalledApp App(List<InstalledApp> apps, string id) { return apps.First(a => a.Id == id); }
+        static List<InstalledApp> BulkApps(Layers l) { var all = Inventory.All(l, true); return Demo.BulkIds.Select(id => App(all, id)).ToList(); }
+        static void BulkPlanAndRun()
+        {
+            var w = Demo.Build(); w.Admin = false; w.Running.Add(Demo.EpicExe); var l = L(w);
+            var all = Inventory.All(l, true);
+            var store = all.First(a => a.IsStore && !a.IsSystemPackage); var sys = all.First(a => a.IsSystemPackage);
+            var b = Bulk.Plan(BulkApps(l).Concat(new[] { store, sys, BulkApps(l)[0] }), true, l);
+            Func<string, BulkItem> I = id => b.Items.FirstOrDefault(i => i.App.Id == id);
+            Ok(b.Items.Count == 6 && I(sys.Id) == null, "plan: the ticked apps once each; part-of-Windows packages are never queued");
+            Ok(I(Demo.BulkIds[0]).Silent && I(Demo.BulkIds[1]).Silent && I(Demo.BulkIds[3]).Silent && I(store.Id).Silent && !I(Demo.BulkIds[2]).Silent && !I(Demo.GlimmerKey).Silent,
+                "silent where possible (quiet uninstall, MSI, Store); the app's own window otherwise");
+            Ok(!I(Demo.BulkIds[0]).NeedsAdmin && !I(store.Id).NeedsAdmin && I(Demo.BulkIds[1]).NeedsAdmin && I(Demo.BulkIds[3]).NeedsAdmin, "admin: per-user (HKCU) and Store apps don't need it; machine-wide and MSI do");
+            Ok(I(Demo.BulkIds[2]).RunningNow.Contains("EpicGamesLauncher.exe") && I(Demo.BulkIds[0]).RunningNow.Count == 0, "the review knows which apps are running now");
+            Ok(Bulk.NeedsAdmin(I(Demo.BulkIds[1]).App, L(Demo.Build())) == false, "nothing needs a prompt when Hallow already runs as admin");
+            Bulk.SetSilent(b, false); Ok(!I(Demo.BulkIds[0]).Silent && I(store.Id).Silent, "quiet uninstalls switched off: own windows (a Store app has none, it stays quiet)");
+            Bulk.SetSilent(b, true);
+            b.Items.Remove(I(store.Id));
+            // run: one after another, in order, silent where planned
+            var log = new List<string>();
+            Bulk.Run(l, b, it => log.Add(it.App.Name + ":" + it.State), ms => { });
+            var ranIdx = Demo.BulkIds.Select(id => w.Ran.FindIndex(r => r.IndexOf(App(all, id).Name == "PowerToys (Preview) x64" ? "msiexec" : PathX.Leaf(App(all, id).InstallLocation), StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+            Ok(ranIdx.All(x => x >= 0) && ranIdx.SequenceEqual(ranIdx.OrderBy(x => x)), "each uninstaller ran, one after another, in the batch's order");
+            Ok(w.Ran.Any(r => r.Contains(@"VLC\unins000.exe /S")) && w.Ran.Any(r => r.Contains("/qb /norestart")) && w.Ran.Any(r => r.EndsWith(@"Glimmer Photo\unins000.exe")), "quiet commands for the quiet ones, the plain uninstaller for the rest");
+            Ok(log.Count(x => x.EndsWith(":running")) == 5, "live progress: each app reported as running, then its result");
+            Ok(I(Demo.BulkIds[0]).State == BulkState.Done && I(Demo.BulkIds[1]).State == BulkState.Done && I(Demo.GlimmerKey).State == BulkState.Done, "the ones whose uninstaller worked: uninstalled");
+            Ok(I(Demo.BulkIds[2]).State == BulkState.Failed && I(Demo.BulkIds[2]).Why == BulkWhy.InUse && I(Demo.BulkIds[2]).Message.Contains("EpicGamesLauncher.exe"), "failed while its program runs: explained as 'in use' (close X)");
+            Ok(I(Demo.BulkIds[3]).State == BulkState.Done && I(Demo.BulkIds[3]).Why == BulkWhy.Restart && I(Demo.BulkIds[3]).Message.Contains("restart"), "MSI exit 3010: uninstalled, restart needed");
+            Ok(b.Current == -1 && b.FinishedCount == 5, "the batch is finished");
+
+            // skip, cancel the rest - only between apps
+            w = Demo.Build(); l = L(w); b = Bulk.Plan(BulkApps(l), true, l);
+            b.Items[1].Skip = true;
+            Bulk.Run(l, b, it => { if (it == b.Items[2] && it.State == BulkState.Running) b.CancelRest = true; }, ms => { });
+            Ok(b.Items[0].State == BulkState.Done && b.Items[1].State == BulkState.Skipped && !w.Ran.Any(r => r.Contains(@"VLC\unins000")), "Skip: that app's uninstaller never starts");
+            Ok(b.Items[2].State == BulkState.Failed && b.Items[2].Why == BulkWhy.Failed && b.Items[2].Message.Contains("1603"), "cancel during an uninstaller: the current one finishes (here: it fails, exit code explained)");
+            Ok(b.Items[3].State == BulkState.Cancelled && b.Items[4].State == BulkState.Cancelled && !w.Ran.Any(r => r.Contains("msiexec") || r.Contains("Glimmer")), "Cancel the rest: nothing after it starts");
+
+            // never during a full-screen game: waits (paused), starts when the game closes
+            w = Demo.Build(); w.FullScreen = true; l = L(w); b = Bulk.Plan(BulkApps(l).Take(2), true, l);
+            int sleeps = 0, ranWhileGame = 0; var states = new List<string>();
+            Bulk.Run(l, b, it => states.Add(it.State), ms => { sleeps++; ranWhileGame += w.Ran.Count; if (sleeps == 3) w.FullScreen = false; });
+            Ok(sleeps == 3 && ranWhileGame == 0 && states.First() == BulkState.Paused, "a full-screen game: the batch pauses and no uninstaller starts");
+            Ok(b.Items.All(i => i.State == BulkState.Done) && w.Ran.Count == 2, "...and goes on by itself when the game closes");
+            w = Demo.Build(); w.FullScreen = true; l = L(w); b = Bulk.Plan(BulkApps(l).Take(2), true, l);
+            Bulk.Run(l, b, null, ms => { b.CancelRest = true; });
+            Ok(b.Items.All(i => i.State == BulkState.Cancelled) && w.Ran.Count == 0, "...and Cancel works while it waits");
+
+            // every failure explained
+            w = Demo.Build(); l = L(w); var apps = BulkApps(l);
+            w.Effects[@"C:\Users\you\AppData\Roaming\Spotify\unins000.exe"] = new FakeEffect { StartError = "the admin prompt was cancelled" };
+            w.Effects[@"C:\Program Files (x86)\Epic Games\Launcher\unins000.exe"] = new FakeEffect { ExitCode = 1602 };
+            w.Effects[@"C:\Program Files\VideoLAN\VLC\unins000.exe"] = new FakeEffect { ExitCode = 0 };   // "finished" but left its entry
+            foreach (var k in w.Effects.Keys.Where(k => k.Contains("msiexec")).ToList()) w.Effects[k] = new FakeEffect { ExitCode = 3010 };
+            b = Bulk.Plan(apps.Take(4), true, l); Bulk.Run(l, b, null, ms => { });
+            Ok(b.Items[0].Why == BulkWhy.Admin && b.Items[0].Message.StartsWith("Needs admin"), "admin prompt cancelled: 'needs admin'");
+            Ok(b.Items[1].Why == BulkWhy.Still && b.Items[1].State == BulkState.Failed, "finished but still listed: explained (cancelled or needs a restart)");
+            Ok(b.Items[2].Why == BulkWhy.Cancelled, "exit 1602: cancelled in its own uninstaller");
+            Ok(b.Items[3].Why == BulkWhy.Restart && b.Items[3].State == BulkState.Failed, "exit 3010 and still listed: restart needed");
+            var it2 = new BulkItem { App = store };
+            Bulk.Explain(it2, "Deployment failed", 1, true, null); Ok(it2.Why == BulkWhy.Failed && it2.Message.StartsWith("Windows couldn't remove the package"), "Store removal failed: Windows' reason");
+            Bulk.Explain(it2, null, 1618, true, null); Ok(it2.Message.Contains("Another install"), "exit 1618: another install was running");
+            Bulk.Explain(it2, null, -2, true, null); Ok(it2.Why == BulkWhy.Still && it2.Message.Contains("stopped waiting"), "stopped waiting: said so");
+        }
+        static void BulkLeftoversAndHistory()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var b = Bulk.Plan(BulkApps(l), true, l);
+            Bulk.Run(l, b, null, ms => { });
+            var r = Bulk.Leftovers(l, b);
+            Func<string, Finding> F = t => Find(r.All, FindKind.Folder, t);
+            Ok(F(@"C:\Program Files\Glimmer Labs\Glimmer Photo") != null && F(@"C:\Users\you\AppData\Roaming\Spotify") != null && F(@"C:\Program Files\VideoLAN\VLC") != null, "one combined review: leftovers of every app that uninstalled");
+            Ok(!r.All.Any(f => f.Target.IndexOf("Epic Games", StringComparison.OrdinalIgnoreCase) >= 0), "nothing of the app that failed (it's still installed)");
+            Ok(r.All.Select(f => f.Id).Distinct().Count() == r.All.Count(), "each leftover once");
+            Ok(r.Items.Where(f => f.Ticked).All(f => f.Confidence == Conf.High && f.AntiCheat == null) && r.Items.Where(f => f.Confidence == Conf.High).All(f => f.Ticked) && !r.Advanced.Any(f => f.Ticked), "same rules as one app: only high confidence ticked, anti-cheat never");
+            Ok(b.Owner[F(@"C:\Program Files\Glimmer Labs\Glimmer Photo").Id] == Demo.GlimmerKey && b.Owner[F(@"C:\Users\you\AppData\Roaming\Spotify").Id] == Demo.BulkIds[0], "each leftover knows whose it is");
+            Ok(!r.All.Any(f => (f.Kind == FindKind.Folder || f.Kind == FindKind.Shortcut) && Safety.CheckPath(f.Target, l.Env) != null) && !r.All.Any(f => f.Kind == FindKind.Key && Safety.CheckKey(f.Target) != null), "every leftover passes the safety rules");
+            // History: one entry per app; leftovers removed go to their app's entry
+            var entries = Bulk.Entries(b);
+            Ok(entries.Count == 5 && entries.All(e => e.Batch == b.Id) && entries.Select(e => e.Id).Distinct().Count() == 5, "one History entry per app, all from this batch");
+            var epic = entries[2];
+            Ok(epic.Outcome == BulkState.Failed && epic.Problem != null && epic.Problem.Contains("1603"), "a failed app's entry explains why");
+            Ok(entries[3].Problem != null && entries[3].Problem.Contains("restart"), "restart needed is noted in its entry");
+            var chosen = r.All.Where(f => f.Ticked).ToList();
+            var plan = Planner.Build("Bulk uninstall", chosen, true, l.Env, Paths.Backups);
+            Executor.Run(plan.Steps, plan, l, null);
+            Bulk.Attach(b, plan, null, chosen);
+            var glim = b.ItemOf(Demo.GlimmerKey).Entry; var spot = b.ItemOf(Demo.BulkIds[0]).Entry;
+            Ok(glim.Items.Any(i => i.Op == Op.Recycle && i.Target == @"C:\Program Files\Glimmer Labs\Glimmer Photo") && glim.Items.Any(i => i.Op == Op.DeleteService && i.Target == "GlimmerUpdateSvc"), "Glimmer's entry holds Glimmer's leftovers (folder, service)");
+            Ok(spot.Items.Any(i => i.Op == Op.Recycle && i.Target == @"C:\Users\you\AppData\Roaming\Spotify") && !spot.Items.Any(i => i.Target.Contains("Glimmer")), "Spotify's entry holds only Spotify's");
+            Ok(entries.Sum(e => e.Removed) == plan.Steps.Count(s => s.Ok && s.Op != Op.RestorePoint && !s.Op.StartsWith("export")) && epic.Items.Count == 0, "every removed step is in exactly one entry; the failed app's entry has none");
+            Ok(glim.RestorePoint && glim.Items[0].Op == Op.RestorePoint && glim.RegBackups.Count > 0 && glim.RegBackups.All(File.Exists), "the restore point and that app's .reg backups are in its entry (Restore works per app)");
+            Ok(Bulk.Summary(b).Contains("4 uninstalled") && Bulk.Summary(b).Contains("1 didn't") && Bulk.Summary(b).Contains("restart"), "the summary line: uninstalled, didn't, leftovers, restart");
+            // older history files (no bulk fields) still load
+            var old = "[{\"Id\":\"x\",\"Time\":\"2026-01-01T10:00:00\",\"App\":\"Old\",\"Items\":[]}]";
+            var hf = Path.Combine(Dir, "old-history.json"); File.WriteAllText(hf, old);
+            var hs = HistoryStore.Load(hf); Ok(hs.Entries.Count == 1 && hs.Entries[0].Outcome == null, "an older history.json still loads (no bulk fields)");
+            var st = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<UninstallSettings>("{\"Look\":\"dark\",\"SilentByDefault\":true}");
+            Ok(st.BulkPreferSilent && st.SilentByDefault && st.Look == "dark", "older settings.json: the new bulk setting defaults to on");
+        }
+        class CountingLauncher : IHelperLauncher { public int Runs; readonly IHelperLauncher inner = new TestLauncher(); public int Run(string exe, string planFile, string sha) { Runs++; return inner.Run(exe, planFile, sha); } }
+        static void BulkWindow()
+        {
+            var w = Demo.Build(); w.Save(Paths.FakeWorld);
+            if (File.Exists(Paths.History)) File.Delete(Paths.History);
+            var c = new Controller(FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)), new UninstallSettings(), false);
+            c.HelperExe = Process.GetCurrentProcess().MainModule.FileName;
+            var count = new CountingLauncher(); c.Launcher = count;
+            c.ScanNow();
+            var win = new MainWindow(c); c.Win = win;
+            win.Go("installed");
+            foreach (var id in Demo.BulkIds) win.AppTicks.Add(id);
+            win.AppTicks.Add(c.Apps.First(a => a.IsSystemPackage).Id);
+            Ok(win.TickedApps().Count == 5, "only apps that can be removed count as ticked");
+            win.Go("installed"); Ok(win.Content != null, "Installed with ticks (the selection bar)");
+            win.OpenBulk();
+            Ok(win.Page == "bulk" && win.BulkStep == "review" && c.Batch != null && c.Batch.Items.Count == 5, "Uninstall N apps opens the review");
+            win.RunBulk();
+            Ok(Pump(() => win.BulkStep == "leftovers" && !c.Busy, 30000), "after the uninstallers: one leftover review");
+            Ok(c.History.Entries.Count == 5 && File.Exists(Paths.History), "a History entry per app as soon as the uninstallers are done");
+            Ok(win.BulkTicks.Count == c.Batch.Left.Items.Count(f => f.Confidence == Conf.High) && win.BulkTicks.Count > 0, "only high-confidence leftovers are ticked");
+            c.Batch.Left.Advanced.ForEach(f => Ok(!win.BulkTicks.Contains(f.Id), "anti-cheat not ticked: " + f.Title));
+            win.RemoveBulk();
+            Ok(Pump(() => win.BulkStep == "done" && !c.Busy, 60000), "Remove ticked: done");
+            var after = FakeLayers.WorldOf(c.L);
+            Ok(after.Recycled.Contains(@"C:\Program Files\Glimmer Labs\Glimmer Photo") && after.Recycled.Contains(@"C:\Users\you\AppData\Roaming\Spotify") && !after.Services.Any(s => s.Name == "GlimmerUpdateSvc"), "the leftovers of several apps are gone (bin, service deleted)");
+            Ok(count.Runs == 1, "ONE admin prompt (helper run) for the whole batch's leftovers");
+            var hs = HistoryStore.Load(Paths.History);
+            Ok(hs.Entries.Count == 5 && hs.Entries.First(e => e.App == "Glimmer Photo 4").Items.Any(i => i.Op == Op.Recycle) && hs.Entries.First(e => e.App.StartsWith("Epic")).Outcome == BulkState.Failed, "saved History: per app, with its leftovers and its outcome");
+            Pump(() => !c.Scanning, 10000);
+            win.Go("bulk"); Ok(win.Content != null, "the done page builds");
+            win.Go("history"); Ok(win.Content != null, "History shows the bulk entries");
+            string restoreMsg = "pending"; var ge = c.History.Entries.First(e => e.App == "Glimmer Photo 4");
+            c.RestoreBackup(ge, m => restoreMsg = m);
+            Ok(Pump(() => restoreMsg != "pending", 30000) && restoreMsg == null && ge.Restored, "Restore registry backup works for one app of a batch");
+            Pump(() => !c.Scanning && !c.Busy, 10000);
+            Ok(c.StatusJson().Contains("\"bulkQueue\":0"), "status.json: bulkQueue (a count)");
+            win.ClosingForQuit = true; win.Close();
+            Controller.Current = null;
+        }
+        static void KeyboardExportForced()
+        {
+            var w = Demo.Build();
+            w.AddApp("HKLM", "OldCodecs", "Old Codec Pack", "Codec Folks", "1", @"C:\Program Files\Old Codec Pack", null, 2000, null);
+            w.AddDir(@"C:\Program Files\Old Codec Pack"); w.AddFile(@"C:\Program Files\Old Codec Pack\codec.dll", 900000);
+            w.Save(Paths.FakeWorld);
+            var c = new Controller(FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)), new UninstallSettings(), false); c.ScanNow();
+            var win = new MainWindow(c); c.Win = win; win.Go("installed");
+            var vis = win.Visible();
+            Ok(win.ListKey(System.Windows.Input.Key.Down, null) && win.CurrentId == vis[0].Id, "Down: the first row");
+            win.ListKey(System.Windows.Input.Key.Down, null); Ok(win.CurrentId == vis[1].Id, "Down again: the next row");
+            win.ListKey(System.Windows.Input.Key.Up, null); Ok(win.CurrentId == vis[0].Id, "Up: back");
+            win.ListKey(System.Windows.Input.Key.Space, null); Ok(win.AppTicks.Contains(vis[0].Id), "Space ticks the row");
+            win.ListKey(System.Windows.Input.Key.Space, null); Ok(!win.AppTicks.Contains(vis[0].Id), "Space again unticks it");
+            Ok(!win.ListKey(System.Windows.Input.Key.Space, new System.Windows.Controls.TextBox()), "keys typed in the search box are left alone");
+            win.AppTicks.Clear(); win.CurrentId = Demo.GlimmerKey;
+            win.ListKey(System.Windows.Input.Key.Delete, null); Ok(win.Page == "uninstall" && win.FlowApp.Id == Demo.GlimmerKey && win.FlowState == "confirm", "Delete = Uninstall (the current row)");
+            win.FlowApp = null; win.Go("installed"); win.AppTicks.Add(Demo.GlimmerKey); win.AppTicks.Add(Demo.BulkIds[0]);
+            win.ListKey(System.Windows.Input.Key.Delete, null); Ok(win.Page == "bulk" && c.Batch.Items.Count == 2, "Delete with ticked apps: the bulk review");
+            c.Batch = null; win.AppTicks.Clear(); win.Go("installed");
+            win.Filter = "quiet"; Ok(win.Visible().Any() && win.Visible().All(a => Bulk.CanSilent(a)) && win.Visible().Any(a => a.Name == "Spotify") && !win.Visible().Any(a => a.Name.StartsWith("Glimmer")), "filter: silent uninstall");
+            win.Filter = "all";
+            // forced uninstall: no uninstaller -> straight to leftovers, nothing ticked, nothing run
+            var codec = c.Apps.First(a => a.Name == "Old Codec Pack");
+            Ok(codec.NoUninstaller && codec.NoRemove && !Bulk.CanQueue(codec), "an app with no uninstaller: can't be queued, offers its leftovers");
+            var ran = FakeLayers.WorldOf(c.L).Ran.Count;
+            win.StartForced(codec);
+            Ok(Pump(() => win.FlowState == "leftovers" && !c.Busy, 20000) && win.FlowForced, "Skip to leftovers: the leftovers step");
+            Ok(win.FlowTicks.Count == 0 && win.FlowLeft.Items.Any(f => f.Kind == FindKind.Folder && f.Target == @"C:\Program Files\Old Codec Pack"), "its folder is offered, nothing is ticked");
+            Ok(FakeLayers.WorldOf(c.L).Ran.Count == ran, "no uninstaller was run");
+            win.Go("uninstall"); Ok(win.Content != null, "the forced leftovers page builds");
+            win.ClosingForQuit = true; win.Close(); Controller.Current = null;
+            // export: names, versions, sizes, dates - CSV-safe, no paths
+            var apps = new List<InstalledApp> {
+                new InstalledApp { Name = "Plain", Publisher = "P", Version = "1.0", SizeBytes = 10 * 1024 * 1024, Installed = new DateTime(2026, 1, 2), InstallLocation = @"C:\Program Files\Plain" },
+                new InstalledApp { Name = "Comma, \"Quoted\" App", Publisher = "=HYPERLINK(\"x\")", IsMsi = true, ProductCode = "{1}" },
+                new InstalledApp { Name = "Store One", IsStore = true } };
+            var csv = AppExport.Csv(apps); var lines = csv.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+            Ok(lines.Length == 4 && lines[0].StartsWith("Name,Publisher,Version,Size (MB)"), "export: a header and one line per app");
+            Ok(lines[1] == "Plain,P,1.0,10.0,2026-01-02,,Desktop,no", "export: a plain line");
+            Ok(lines[2].StartsWith("\"Comma, \"\"Quoted\"\" App\",\"'=HYPERLINK(\"\"x\"\")\"") && lines[2].EndsWith(",MSI,yes"), "export: commas and quotes escaped, a formula defused");
+            Ok(lines[3].EndsWith(",Store,yes") && !csv.Contains(@":\"), "export: kinds; never a path");
+        }
+
         // ================================================================ pipe and status: counts only
         static void PipeAndStatus()
         {
@@ -613,7 +802,7 @@ namespace HallowUninstall.Tests
             Family.Stopping = false; Family.Serve("Uninstall", c.Command);
             Func<string, string> send = line => { string reply = null; var t = new Thread(() => reply = Family.Send("Uninstall", line, 15000)); t.Start(); Pump(() => !t.IsAlive, 20000); return reply; };
             Ok(Family.PipeName("Uninstall").StartsWith("HallowFamily.Uninstall." + Environment.UserName) && Family.PipeName("Uninstall").Contains(".test"), "pipe name: HallowFamily.Uninstall.<user> (+ a test suffix in test mode)");
-            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"1.1\""), "ping");
+            var ping = send("ping"); Ok(ping != null && ping.StartsWith("ok ") && ping.Contains("\"app\":\"Uninstall\"") && ping.Contains("\"version\":\"1.2\""), "ping");
             var st = send("status");
             Ok(st != null && st.StartsWith("ok ") && st.Contains("\"installedApps\":") && st.Contains("\"orphanDriversServices\":") && st.Contains("\"historyEntries\":1"), "status: counts");
             var menu = send("menu");

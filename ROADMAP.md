@@ -1,6 +1,14 @@
 # Hallow Uninstall - roadmap
 
-## 1.1 (this version)
+## 1.2 (this version)
+- **Bulk uninstall**: tick several apps, review them (sizes, quiet or its own window, admin, running now), run their uninstallers one
+  after another with live progress, Skip / Cancel the rest between apps, never while a full-screen game runs; one combined leftover
+  review at the end (same confidence rules; one admin prompt for the batch's leftovers); results explained; a History entry per app.
+- **Forced uninstall**: "Skip to leftovers" for apps whose uninstaller is missing or broken (nothing ticked).
+- **Export the app list** (CSV, no paths); a **Silent uninstall** filter.
+- Keyboard on Installed: arrows move, Space ticks, Delete = Uninstall (finding lists: Tab + Space on their tick boxes, as before).
+
+## 1.1
 - A cleaner, calmer look matching Hallow Hub: text tabs, a "..." More menu, a slim status bar, frameless rows with hover actions,
   quiet filter pills, themed confirmation dialogs (destructive buttons stay red).
 
@@ -14,15 +22,14 @@
 - History with one-click registry restore; anti-cheat protection (Advanced only, never ticked).
 - Family: pipe, status.json (counts only), theme, crash reports, updater, --snap.
 
-## 1.2 - next
-- **Bulk uninstall**: tick several apps, run their uninstallers one after another (silent where possible), one leftover review at the end.
-- **Forced uninstall** for apps whose uninstaller is missing or broken: go straight to leftovers (today: "Scan for leftovers anyway").
+## 1.3 - next
 - **Store app details**: logo, display name and publisher from the package manifest; size of the app's own data folder.
 - **Folder sizes** for apps without `EstimatedSize` (background walk, cached), so "Big" covers everything.
 - **Orphans: drivers in `System32\drivers`** whose `.sys` is there but signed by a vendor with no installed app (needs signature reading).
-- Keyboard: Delete = Uninstall, Space = tick, arrows in lists.
+- Bulk: run the batch's machine-wide uninstallers through the elevated helper, so the whole batch is one admin prompt (needs the helper
+  to read each Uninstall entry itself and report progress back).
 
-## 1.3
+## 1.4
 - **Startup manager** view (Run keys, Startup folders, tasks that start at logon) with enable / disable - disable only, never delete.
 - **Restore from History**: also put files back from the Recycle Bin (IFileOperation on the bin's items, as Hallow Files does).
 - Re-create deleted services from their .reg backup without a restart (SCM `CreateService` from the backed-up values).

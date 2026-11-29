@@ -14,6 +14,11 @@ namespace HallowUninstall
     {
         public static readonly DateTime Today = new DateTime(2026, 11, 28, 14, 30, 0);
         public const string GlimmerKey = @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GlimmerPhoto";
+        // v1.2: the apps the bulk-uninstall snaps (and tests) tick: two quiet ones, a failing one, an MSI that needs a restart, Glimmer
+        public static readonly string[] BulkIds = {
+            @"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Spotify", @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\VLC media player",
+            @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\EpicGamesLauncher", @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{23170F69-40C1-2702-2408-000001000000}", GlimmerKey };
+        public const string EpicExe = @"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe";
         static string PF = @"C:\Program Files", PF86 = @"C:\Program Files (x86)", LP = @"C:\Users\you\AppData\Local\Programs", PD = @"C:\ProgramData",
             AD = @"C:\Users\you\AppData\Roaming", LA = @"C:\Users\you\AppData\Local", SM = @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs", USM = @"C:\Users\you\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
 
@@ -113,6 +118,20 @@ namespace HallowUninstall
             w.AddDir(LA + @"\Microsoft\Glimmer Photo");
             // its uninstaller: takes its Uninstall key and the main exe, leaves the rest
             w.Effects[gdir + @"\unins000.exe"] = new FakeEffect { Keys = { GlimmerKey }, Files = { gdir + @"\Glimmer.exe", gdir + @"\unins000.exe" } };
+
+            // ---- v1.2 bulk uninstall: VLC and Spotify uninstall quietly and leave settings; PowerToys (MSI) needs a restart to finish;
+            // the Epic Games Launcher's uninstaller fails (exit 1603)
+            var vlc = PF + @"\VideoLAN\VLC"; var vlcKey = Key("HKLM32", "VLC media player");
+            w.SetValue(vlcKey, "QuietUninstallString", RegValue.S("\"" + vlc + "\\unins000.exe\" /S"));
+            w.AddDir(AD + @"\vlc"); w.AddFile(AD + @"\vlc\vlcrc", 120000);
+            w.Effects[vlc + @"\unins000.exe"] = new FakeEffect { Keys = { vlcKey }, Files = { vlc + @"\vlc.exe", vlc + @"\unins000.exe" } };
+            var spot = AD + @"\Spotify"; var spotKey = Key("HKCU", "Spotify");
+            w.SetValue(spotKey, "QuietUninstallString", RegValue.S("\"" + spot + "\\unins000.exe\" /S"));
+            w.AddDir(LA + @"\Spotify\Storage"); w.AddFile(LA + @"\Spotify\Storage\cache.bnk", 310000000);
+            w.Effects[spot + @"\unins000.exe"] = new FakeEffect { Keys = { spotKey }, Files = { spot + @"\Spotify.exe", spot + @"\unins000.exe" } };
+            w.Effects[PF86 + @"\Epic Games\Launcher\unins000.exe"] = new FakeEffect { ExitCode = 1603 };
+            foreach (var args in new[] { " /qb /norestart", "" })
+                w.Effects[@"C:\Windows\System32\msiexec.exe /x {23170F69-40C1-2702-2408-000001000000}" + args] = new FakeEffect { Keys = { msi }, Dirs = { PF + @"\PowerToys" }, ExitCode = 3010 };
             // every service also has its key (what the backup before deleting it exports)
             foreach (var s in w.Services)
             {

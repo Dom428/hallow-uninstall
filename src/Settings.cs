@@ -31,6 +31,7 @@ namespace HallowUninstall
         public bool UseHallowAccent = true;
         public bool SilentByDefault;
         public bool RestorePointByDefault = true;
+        public bool BulkPreferSilent = true;   // v1.2: a bulk uninstall uses each app's quiet uninstall where it has one
         public string LastUpdateCheck, LastCrashShown;
 
         public static bool Frozen;   // --snap: nothing is written

@@ -357,6 +357,29 @@ namespace HallowUninstall
             }
             return code;
         }
+        // v1.2: Windows' own "is the user busy" state - a full-screen D3D game, another full-screen app, or presentation mode
+        [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+        public bool FullScreenGame
+        {
+            get { try { int s; return SHQueryUserNotificationState(out s) == 0 && (s == 2 || s == 3 || s == 4); } catch { return false; } }   // QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE
+        }
+        // v1.2: running programs whose exe is in one of these folders (names only)
+        public List<string> RunningIn(IList<string> folders)
+        {
+            var l = new List<string>();
+            if (folders == null || folders.Count == 0) return l;
+            foreach (var x in Process.GetProcesses())
+            {
+                try
+                {
+                    var img = ImageOf(x.Id); if (img == null) continue;
+                    if (folders.Any(d => PathX.Inside(img, d)) && !l.Contains(Path.GetFileName(img), StringComparer.OrdinalIgnoreCase)) l.Add(Path.GetFileName(img));
+                }
+                catch { }
+                finally { x.Dispose(); }
+            }
+            return l;
+        }
         public string RestorePoint(string description)
         {
             var d = Regex.Replace(description ?? "Hallow Uninstall", "[^A-Za-z0-9 ._:()-]", "");
@@ -384,11 +407,14 @@ namespace HallowUninstall
             return s;
         }
         // null = the uninstaller ran (whether it removed everything is checked after)
-        public static string Run(Layers l, InstalledApp a, bool silent, Func<bool> stop)
+        public static string Run(Layers l, InstalledApp a, bool silent, Func<bool> stop) { int code; return Run(l, a, silent, stop, out code); }
+        // v1.2: also its exit code (-1 = didn't start, -2 = you stopped waiting; 3010 / 1641 = restart needed) for bulk's explanations
+        public static string Run(Layers l, InstalledApp a, bool silent, Func<bool> stop, out int code)
         {
-            if (a.IsStore) return l.Pkgs.Remove(a.PackageFullName);
-            var spec = Spec(a, silent, l.Env); if (spec == null) return "It has no uninstaller.";
-            string err; var code = l.Proc.Run(spec, stop, out err);
+            code = 0;
+            if (a.IsStore) { var e = l.Pkgs.Remove(a.PackageFullName); code = e == null ? 0 : 1; return e; }
+            var spec = Spec(a, silent, l.Env); if (spec == null) { code = -1; return "It has no uninstaller."; }
+            string err; code = l.Proc.Run(spec, stop, out err);
             if (code == -1) return "The uninstaller didn't start: " + err;
             if (code == -2) return null;   // you stopped waiting
             if (code == 1602) return "The uninstall was cancelled.";

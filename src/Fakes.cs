@@ -12,7 +12,7 @@ namespace HallowUninstall
 {
     public class FakeVal { public string Kind, Str; public long Num; public string[] Multi; public string Bin; }
     // what a fake uninstaller does when it runs: the keys / folders / files it takes with it (the rest are leftovers)
-    public class FakeEffect { public List<string> Keys = new List<string>(), Dirs = new List<string>(), Files = new List<string>(), Packages = new List<string>(); public int ExitCode; }
+    public class FakeEffect { public List<string> Keys = new List<string>(), Dirs = new List<string>(), Files = new List<string>(), Packages = new List<string>(); public int ExitCode; public string StartError; }   // StartError: it "didn't start" (e.g. the admin prompt was cancelled)
 
     public class FakeWorld
     {
@@ -30,6 +30,8 @@ namespace HallowUninstall
         public List<string> Ran = new List<string>();          // processes "started"
         public bool Admin = true;
         public string FailRecycle;                             // tests: make the bin refuse
+        public bool FullScreen;                                // v1.2: "a full-screen game is running"
+        public List<string> Running = new List<string>();      // v1.2: programs "running" (full paths)
 
         static readonly StringComparer IC = StringComparer.OrdinalIgnoreCase;
         public void Normalize()
@@ -222,6 +224,7 @@ namespace HallowUninstall
             FakeEffect fx;
             if (W.Effects.TryGetValue(spec.Exe, out fx) || W.Effects.TryGetValue((spec.Exe + " " + spec.Args).Trim(), out fx))
             {
+                if (fx.StartError != null) { error = fx.StartError; return -1; }
                 var reg = new FakeRegistry(W); var fs = new FakeFs(W);
                 foreach (var k in fx.Keys) if (reg.KeyExists(k)) { foreach (var x in W.Keys.Keys.Where(x => x.Equals(k, StringComparison.OrdinalIgnoreCase) || x.StartsWith(k + "\\", StringComparison.OrdinalIgnoreCase)).ToList()) W.Keys.Remove(x); }
                 foreach (var d in fx.Dirs) { W.Dirs.RemoveAll(x => x.Equals(d, StringComparison.OrdinalIgnoreCase) || x.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase)); foreach (var f in W.Files.Keys.Where(f => f.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase)).ToList()) W.Files.Remove(f); }
@@ -236,5 +239,10 @@ namespace HallowUninstall
             return 0;
         }
         public string RestorePoint(string description) { if (!W.Admin) return "needs admin"; W.Log.Add("restore-point " + description); return null; }
+        public bool FullScreenGame { get { return W.FullScreen; } }
+        public List<string> RunningIn(IList<string> folders)
+        {
+            return (W.Running ?? new List<string>()).Where(p => folders.Any(d => PathX.Inside(p, d))).Select(p => PathX.Leaf(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
     }
 }

@@ -23,14 +23,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.1";
+        public const string Version = "1.2";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -198,8 +198,53 @@ namespace HallowUninstall
         }
         public void LeftoversAsync(InstalledApp a, Action<ScanResult> done)
         {
+            if (SnapMode) { done(LeftoversOf(a)); return; }
             Busy = true; Fire();
             new Thread(() => { ScanResult r = null; try { r = LeftoversOf(a); } catch { r = new ScanResult(); } ui.BeginInvoke(new Action(() => { Busy = false; Fire(); done(r); })); }) { IsBackground = true }.Start();
+        }
+
+        // ================================================================ v1.2: bulk uninstall
+        public BulkBatch Batch;   // the batch running (or under review / done) - null when there's none
+        // runs the batch's uninstallers one after another, then the one combined leftover scan; one History entry per app
+        public void RunBatch(BulkBatch b, Action<BulkItem> progress, Action done)
+        {
+            if (Busy || b == null) return;
+            Busy = true; Batch = b; Fire();
+            Action finish = () =>
+            {
+                var entries = Bulk.Entries(b); History.Add(entries);
+                Busy = false; Fire(); done();
+            };
+            if (SnapMode) { Bulk.Run(L, b, progress, ms => { }); Bulk.Leftovers(L, b); finish(); return; }
+            new Thread(() =>
+            {
+                try
+                {
+                    Bulk.Run(L, b, it => ui.BeginInvoke(new Action(() => { if (progress != null) progress(it); WriteStatus(false); })), ms => Thread.Sleep(ms));
+                    Bulk.Leftovers(L, b);
+                }
+                catch (Exception e) { b.Problem = "The batch stopped: " + Crash.NoPaths(e.Message); if (b.Left == null) b.Left = new ScanResult(); }
+                ui.BeginInvoke(finish);
+            }) { IsBackground = true, Name = "bulk" }.Start();
+        }
+        // removes the batch's ticked leftovers as ONE plan (one admin prompt for all of them); each step goes into its app's History entry
+        public void RemoveBatch(BulkBatch b, List<Finding> chosen, bool restorePoint, Action done)
+        {
+            if (chosen.Count == 0 || Busy) return;
+            Busy = true; Fire();
+            var plan = Planner.Build("Bulk uninstall (" + Fmt.Count(b.Count(BulkState.Done), "app") + ")", chosen, restorePoint, L.Env, Paths.Backups);
+            Action<string> finish = problem =>
+            {
+                Bulk.Attach(b, plan, problem, chosen); History.Save();
+                Busy = false; Fire(); done(); Rescan();
+            };
+            new Thread(() =>
+            {
+                string problem = null;
+                try { problem = Remover.Run(plan, L, Launcher, HelperExe, null, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null); }
+                catch (Exception e) { problem = "Removal stopped: " + Crash.NoPaths(e.Message); }
+                ui.BeginInvoke(new Action(() => finish(problem)));
+            }) { IsBackground = true, Name = "remove" }.Start();
         }
         // removes the ticked findings (admin part through the helper - one prompt), records history, rescans
         public void Remove(string title, List<Finding> chosen, bool restorePoint, Action<HistoryEntry> done)
@@ -302,6 +347,7 @@ namespace HallowUninstall
                 { "orphanTasksStartup", o.Items.Count(f => f.Kind == FindKind.Task || f.Kind == FindKind.Startup) },
                 { "antiCheatAdvanced", o.Advanced.Count }, { "antiCheatProtected", o.AntiCheatProtected },
                 { "historyEntries", History.Entries.Count }, { "scanning", Scanning }, { "busy", Busy },
+                { "bulkQueue", Batch == null ? 0 : Batch.Items.Count(i => !i.Finished && Busy) },   // v1.2: apps still to uninstall in a running batch
                 { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
         }
         public void WriteStatus(bool force)
