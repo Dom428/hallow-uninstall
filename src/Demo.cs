@@ -132,6 +132,46 @@ namespace HallowUninstall
             w.Effects[PF86 + @"\Epic Games\Launcher\unins000.exe"] = new FakeEffect { ExitCode = 1603 };
             foreach (var args in new[] { " /qb /norestart", "" })
                 w.Effects[@"C:\Windows\System32\msiexec.exe /x {23170F69-40C1-2702-2408-000001000000}" + args] = new FakeEffect { Keys = { msi }, Dirs = { PF + @"\PowerToys" }, ExitCode = 3010 };
+            // ---- v1.3 folder sizes: a desktop app that doesn't say its size (Hallow walks its folder - but not through the junction in it)
+            var tess = PF + @"\Tessellate CAD";
+            w.AddApp("HKLM", "Tessellate CAD", "Tessellate CAD", "Tessellate Software", "9.1", tess, "\"" + tess + "\\uninstall.exe\"", 0, Today.AddDays(-75).ToString("yyyyMMdd"));
+            w.AddFile(tess + @"\tessellate.exe", 380000000); w.AddFile(tess + @"\uninstall.exe", 800000); w.AddFile(tess + @"\kernels\solver.dll", 1900000000);
+            w.AddFile(tess + @"\Library\linked-parts.db", 50000000000); w.Junctions.Add(tess + @"\Library");   // a junction to another drive: never followed
+            // ---- v1.3 Store app details: a manifest with an "ms-resource:" name, the publisher's display name, a logo stored with
+            // qualifiers, and the app's own data folder (big: a video editor's proxies)
+            var lum = new PackageInfo { Name = "LumafilmLabs.LumafilmEditor", FullName = "LumafilmLabs.LumafilmEditor_3.4.2.0_x64__4n8kq0v2r9x7e", FamilyName = "LumafilmLabs.LumafilmEditor_4n8kq0v2r9x7e",
+                Publisher = "CN=7D1E8F42-31A6-4C0B-9E5D-AB12CD34EF56", Version = "3.4.2.0", InstallLocation = PF + @"\WindowsApps\LumafilmLabs.LumafilmEditor_3.4.2.0_x64__4n8kq0v2r9x7e", SignatureKind = "Store" };
+            w.Packages.Add(lum);
+            w.Texts[lum.InstallLocation + @"\AppxManifest.xml"] = Manifest(lum.Name, "ms-resource:AppName", "Lumafilm Labs", @"Assets\Square44x44Logo.png");
+            w.Resources["@{" + lum.FullName + "? ms-resource://" + lum.Name + "/resources/AppName}"] = "Lumafilm Video Editor";
+            w.AddFile(lum.InstallLocation + @"\Lumafilm.exe", 240000000);
+            foreach (var q in new[] { "scale-100", "scale-200", "targetsize-48_altform-unplated", "targetsize-48_contrast-black", "targetsize-256" }) w.AddFile(lum.InstallLocation + @"\Assets\Square44x44Logo." + q + ".png", 4000);
+            w.AddFile(LA + @"\Packages\" + lum.FamilyName + @"\LocalCache\proxies.bin", 1600000000); w.AddFile(LA + @"\Packages\" + lum.FamilyName + @"\Settings\settings.dat", 20000);
+            var calcP = w.Packages[0];
+            w.Texts[calcP.InstallLocation + @"\AppxManifest.xml"] = Manifest(calcP.Name, "ms-resource:AppStoreName", "Microsoft Corporation", @"Assets\CalculatorAppList.png");
+            w.Resources["@{" + calcP.FullName + "? ms-resource://" + calcP.Name + "/resources/AppStoreName}"] = "Windows Calculator";
+            w.AddFile(calcP.InstallLocation + @"\CalculatorApp.exe", 30000000); w.AddFile(calcP.InstallLocation + @"\Assets\CalculatorAppList.targetsize-48_altform-unplated.png", 3000);
+            w.AddFile(LA + @"\Packages\" + calcP.FamilyName + @"\Settings\settings.dat", 12000);
+
+            // ---- v1.3 drivers in System32\drivers (shown only): whose maker has no app here, and the ones that must NOT be shown
+            var drv = @"C:\Windows\System32\drivers\";
+            Action<string, string, string, int, string, string> sys = (name, display, file, start, signer, company) =>
+            {
+                w.AddFile(drv + file, 60000);
+                w.Services.Add(new ServiceInfo { Name = name, DisplayName = display, ImagePath = @"\SystemRoot\System32\drivers\" + file, Type = 1, Start = start });
+                if (signer != null) w.Signers[drv + file] = signer;
+                if (company != null) w.Companies[drv + file] = company;
+            };
+            sys("nimbusflt", "Nimbus VPN Network Filter", "nimbusflt.sys", 1, "Nimbus Networks Ltd.", "Nimbus Networks Ltd.");                         // shown: Nimbus VPN is gone
+            sys("corvidhid", "Corvid Macro Keys", "corvidhid.sys", 3, "Microsoft Windows Hardware Compatibility Publisher", "Corvid Peripherals");     // shown: Microsoft signed it for its maker
+            sys("BEDaisy", "BEDaisy", "BEDaisy.sys", 3, "BattlEye Innovations e.K.", "BattlEye Innovations e.K.");                                      // shown, labelled anti-cheat
+            sys("glimmervcam", "Glimmer Virtual Camera", "glimmervcam.sys", 3, "Glimmer Labs Ltd", "Glimmer Labs Ltd");                                // its maker's app is installed
+            sys("rtkaudio", "Realtek Audio", "rtkaudio.sys", 3, "Realtek Semiconductor Corp.", "Realtek Semiconductor Corp.");                          // a device uses it
+            sys("oldprn", "Old Printer Port", "oldprn.sys", 3, null, null);                                                                             // unsigned / catalog-signed: can't tell
+            sys("winfltx", "Windows Filter", "winfltx.sys", 0, "Microsoft Windows", "Microsoft Corporation");                                         // Windows' own
+            w.Signers[drv + "disk.sys"] = "Microsoft Windows";
+            w.SetValue(@"HKLM\SYSTEM\CurrentControlSet\Services\rtkaudio\Enum", "Count", RegValue.D(1));
+
             // every service also has its key (what the backup before deleting it exports)
             foreach (var s in w.Services)
             {
@@ -140,6 +180,31 @@ namespace HallowUninstall
                 if (s.DisplayName != null) w.SetValue(sk, "DisplayName", RegValue.S(s.DisplayName));
             }
             return w;
+        }
+
+        // v1.3: a package manifest as Store apps have them (only the parts Hallow reads)
+        public static string Manifest(string name, string display, string publisher, string logo)
+        {
+            return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\" xmlns:uap=\"http://schemas.microsoft.com/appx/manifest/uap/windows10\">" +
+                "<Identity Name=\"" + name + "\" Publisher=\"CN=X\" Version=\"1.0.0.0\" />" +
+                "<Properties><DisplayName>" + display + "</DisplayName><PublisherDisplayName>" + publisher + "</PublisherDisplayName><Logo>Assets\\StoreLogo.png</Logo></Properties>" +
+                "<Applications><Application Id=\"App\" Executable=\"App.exe\"><uap:VisualElements DisplayName=\"" + display + "\" Square44x44Logo=\"" + logo + "\" Square150x150Logo=\"Assets\\Tile.png\" Description=\"x\" BackgroundColor=\"transparent\" /></Application></Applications></Package>";
+        }
+        // --snap: the made-up Store apps' logos, drawn (there are no real image files in the made-up PC)
+        public static System.Windows.Media.ImageSource Logo(string path)
+        {
+            if (path == null) return null;
+            System.Windows.Media.Color bg, fg = System.Windows.Media.Colors.White;
+            if (path.IndexOf("Lumafilm", StringComparison.OrdinalIgnoreCase) >= 0) bg = System.Windows.Media.Color.FromRgb(0xE8, 0x5D, 0x3A);
+            else if (path.IndexOf("Calculator", StringComparison.OrdinalIgnoreCase) >= 0) bg = System.Windows.Media.Color.FromRgb(0x3A, 0x6F, 0xD8);
+            else return null;
+            var g = new System.Windows.Media.DrawingGroup();
+            g.Children.Add(new System.Windows.Media.GeometryDrawing(new System.Windows.Media.SolidColorBrush(bg), null, new System.Windows.Media.RectangleGeometry(new System.Windows.Rect(0, 0, 48, 48), 10, 10)));
+            var mark = path.IndexOf("Lumafilm", StringComparison.OrdinalIgnoreCase) >= 0
+                ? System.Windows.Media.Geometry.Parse("M18,14 L36,24 L18,34 Z")                                         // a play mark
+                : System.Windows.Media.Geometry.Parse("M14,12 H34 V20 H14 Z M14,24 H21 V30 H14 Z M27,24 H34 V30 H27 Z M14,33 H21 V38 H14 Z M27,33 H34 V38 H27 Z");   // keys
+            g.Children.Add(new System.Windows.Media.GeometryDrawing(new System.Windows.Media.SolidColorBrush(fg), null, mark));
+            var img = new System.Windows.Media.DrawingImage(g); img.Freeze(); return img;
         }
 
         // a finished removal for the History snaps (made up; nothing ran)

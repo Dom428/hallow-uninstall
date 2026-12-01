@@ -19,6 +19,7 @@ namespace HallowUninstall
     {
         public FindKind Kind; public string Target, ValueName, Title, Detail, Reason, Image, AntiCheat;
         public Conf Confidence; public bool Ticked, LoadsAtBoot; public long Size = -1;
+        public string Signer; public bool InfoOnly;   // v1.3: a driver in System32\drivers - shown with who made it, never offered for removal
         public string Id { get { return Kind + "|" + Target + "|" + (ValueName ?? ""); } }
         public string KindLabel
         {
@@ -39,6 +40,9 @@ namespace HallowUninstall
         public List<Finding> Advanced = new List<Finding>();    // anti-cheat whose game is gone: only under "Advanced", never ticked
         public int AntiCheatProtected;                          // anti-cheat whose game (or a launcher) is still here: not offered at all
         public IEnumerable<Finding> All { get { return Items.Concat(Advanced); } }
+        // v1.3: drivers in Windows' own driver folder whose maker has no app here - SHOWN ONLY. Deliberately not in All: nothing here can
+        // be ticked, planned or removed (and the removal step refuses Windows' files anyway).
+        public List<Finding> SystemDrivers = new List<Finding>();
     }
 
     public static class Scanner
@@ -120,7 +124,64 @@ namespace HallowUninstall
                     Place(r, f, null, apps, l.Fs);
                 }
             Sort(r);
+            try { r.SystemDrivers = SystemDrivers(l, apps); } catch { }
             return r;
+        }
+
+        // ================================================================ v1.3: drivers in System32\drivers whose maker has no app (shown only)
+        // A kernel driver whose .sys is in Windows' own driver folder, signed (embedded signature, verified) by someone other than
+        // Microsoft - or signed by Microsoft FOR a maker (Hardware Compatibility), then the maker its file names - with no installed app
+        // from that maker, and no device using it right now. Unsigned, catalog-signed and can't-tell files are left out: Hallow only
+        // says what it can show. Anti-cheat drivers are labelled as such. Nothing here is ever offered for removal.
+        public static List<Finding> SystemDrivers(Layers l, IList<InstalledApp> apps)
+        {
+            var r = new List<Finding>(); var env = l.Env;
+            if (env.Windows == null) return r;
+            var folder = Path.Combine(env.Windows, "System32", "drivers");
+            foreach (var s in l.Svc.All())
+            {
+                if (!s.IsDriver) continue;
+                // no ImagePath: Windows loads System32\drivers\<name>.sys
+                var img = string.IsNullOrWhiteSpace(s.ImagePath) ? Path.Combine(folder, s.Name + ".sys") : PathX.ImageFile(s.ImagePath, env);
+                if (img == null || !PathX.Same(PathX.Parent(img), folder) || !img.EndsWith(".sys", IC) || !l.Fs.FileExists(img)) continue;
+                // a device uses it now (Plug and Play): that's Windows' and the device's business
+                var cnt = l.Reg.Get(@"HKLM\SYSTEM\CurrentControlSet\Services\" + s.Name + @"\Enum", "Count");
+                if (cnt != null && cnt.Num > 0) continue;
+                string signer; try { signer = l.Fs.Signer(img); } catch { signer = null; }
+                if (string.IsNullOrWhiteSpace(signer)) continue;
+                string maker = signer; bool viaMs = false;
+                if (IsMicrosoft(signer))
+                {
+                    if (signer.IndexOf("Hardware Compatibility", IC) < 0) continue;   // Windows' own driver
+                    string co; try { co = l.Fs.Company(img); } catch { co = null; }
+                    if (string.IsNullOrWhiteSpace(co) || IsMicrosoft(co)) continue;
+                    maker = co.Trim(); viaMs = true;
+                }
+                if (MakerHasApp(maker, apps)) continue;
+                var f = new Finding { Kind = FindKind.Driver, Target = s.Name, Title = string.IsNullOrEmpty(s.DisplayName) ? s.Name : s.DisplayName, Detail = img, Image = s.ImagePath,
+                    LoadsAtBoot = s.LoadsAtBoot, Confidence = Conf.Low, InfoOnly = true, Signer = maker };
+                f.Reason = (viaMs ? "made by " + maker + " (Microsoft signed it for them)" : "signed by " + maker) + ", and no app from " + maker + " is installed";
+                f.Reason += s.Start == 4 ? " - it's switched off (Disabled)" : s.LoadsAtBoot ? " - it loads at every start" : " - it loads only when something asks for it";
+                var ac = AntiCheat.ForService(s.Name, s.DisplayName, img);
+                if (ac != null) { f.AntiCheat = ac.Name; f.Reason = "anti-cheat (" + ac.Name + ") - games need it to start, leave it alone; " + f.Reason; }
+                r.Add(f);
+            }
+            return r.OrderBy(f => f.AntiCheat == null ? 1 : 0).ThenBy(f => f.Title, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        static bool IsMicrosoft(string name) { return Names.PublisherCore(name).StartsWith("microsoft"); }
+        // an installed app from this maker: its publisher (or its name) is the maker's ("Glimmer Labs" for "Glimmer Labs Ltd",
+        // "BlueStacks" for "BlueStacks Systems, Inc."). Can't tell the maker: counted as having one (not shown).
+        public static bool MakerHasApp(string maker, IList<InstalledApp> apps)
+        {
+            var m = Names.PublisherCore(maker); if (m.Length < 2) return true;
+            foreach (var a in apps)
+            {
+                var p = Names.PublisherCore(a.Publisher);
+                if (p.Length >= 2 && (p == m || (Math.Min(p.Length, m.Length) >= 5 && (p.StartsWith(m) || m.StartsWith(p))))) return true;
+                var n = Names.Core(a.Name);
+                if (n.Length >= 5 && m.Length >= 5 && (m.StartsWith(n) || n.StartsWith(m))) return true;
+            }
+            return false;
         }
         static List<string> Dirs(IFileSystem fs, string root) { try { return fs.DirExists(root) ? fs.Dirs(root) : new List<string>(); } catch { return new List<string>(); } }
         // something that looks like an installed product (an exe / dll somewhere near the top), not a data folder

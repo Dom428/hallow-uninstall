@@ -21,6 +21,11 @@ namespace HallowUninstall
         public long SizeBytes = -1;
         public DateTime? Installed, LastUsed;
         public string PackageFullName, PackageFamily;
+        // v1.3: a size Hallow measured itself (no EstimatedSize: its folder walked in the background), and for Store apps the logo,
+        // display name and publisher from the package manifest, and the app's own data folder (%LOCALAPPDATA%\Packages\<family>)
+        public bool SizeMeasured;
+        public string LogoPath, DataFolder;
+        public long DataBytes = -1;
         public bool IsHallow { get { return (Publisher ?? "") == "Hallow" && (Name ?? "").StartsWith("Hallow "); } }
         // the folders this app owns (for matching leftovers, orphans, and "never touch another app's folder")
         public List<string> Folders(EnvPaths env)
@@ -101,10 +106,11 @@ namespace HallowUninstall
             return null;
         }
 
-        public static List<InstalledApp> Store(IPackages pkgs)
+        public static List<InstalledApp> Store(IPackages pkgs) { return Store(pkgs.All()); }
+        public static List<InstalledApp> Store(IList<PackageInfo> pkgs)
         {
             var l = new List<InstalledApp>();
-            foreach (var p in pkgs.All())
+            foreach (var p in pkgs)
             {
                 if (p.IsFramework || p.IsResource) continue;
                 var sys = string.Equals(p.SignatureKind, "System", StringComparison.OrdinalIgnoreCase);
@@ -115,6 +121,93 @@ namespace HallowUninstall
             return l;
         }
         static string PublisherName(string cn) { if (cn == null) return null; var m = Regex.Match(cn, @"CN=([^,]+)"); return m.Success ? m.Groups[1].Value.Trim('"') : cn; }
+
+        // ---- v1.3: Store app details from the package manifest (AppxManifest.xml in its install folder, read only): the display name
+        // and publisher people know (resolved through Windows when they're "ms-resource:" names), its logo, and its own data folder
+        public class Manifest { public string DisplayName, Publisher, Logo; }
+        public static Manifest ParseManifest(string xml)
+        {
+            if (string.IsNullOrWhiteSpace(xml)) return null;
+            try
+            {
+                System.Xml.Linq.XDocument d;
+                using (var r = System.Xml.XmlReader.Create(new StringReader(xml), new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null }))
+                    d = System.Xml.Linq.XDocument.Load(r);
+                Func<System.Xml.Linq.XElement, string, System.Xml.Linq.XElement> child = (e, n) => e == null ? null : e.Elements().FirstOrDefault(x => x.Name.LocalName == n);
+                var props = child(d.Root, "Properties");
+                var m = new Manifest();
+                var dn = child(props, "DisplayName"); if (dn != null) m.DisplayName = dn.Value.Trim();
+                var pn = child(props, "PublisherDisplayName"); if (pn != null) m.Publisher = pn.Value.Trim();
+                // the app's own tile icon (Square44x44Logo) looks best in a list; the package's StoreLogo otherwise
+                var ve = d.Root.Descendants().FirstOrDefault(x => x.Name.LocalName == "VisualElements");
+                var sq = ve == null ? null : ve.Attributes().FirstOrDefault(a => a.Name.LocalName == "Square44x44Logo");
+                var lg = child(props, "Logo");
+                m.Logo = sq != null ? sq.Value.Trim() : lg != null ? lg.Value.Trim() : null;
+                return m;
+            }
+            catch { return null; }
+        }
+        // "ms-resource:AppName" -> Windows' text for it (null when it can't be resolved); plain text as it is
+        public static string Resolve(string value, PackageInfo p, IPackages pkgs)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            if (!value.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) return value;
+            var n = value.Substring(12);
+            var tries = n.StartsWith("//") ? new[] { "ms-resource:" + n } : n.StartsWith("/") ? new[] { "ms-resource://" + p.Name + n } :
+                new[] { "ms-resource://" + p.Name + "/resources/" + n, "ms-resource://" + p.Name + "/" + n };
+            foreach (var t in tries)
+            {
+                string s = null; try { s = pkgs.Indirect("@{" + p.FullName + "? " + t + "}"); } catch { }
+                if (!string.IsNullOrWhiteSpace(s) && !s.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) return s.Trim();
+            }
+            return null;
+        }
+        // a logo named in the manifest is stored with qualifiers (Logo.scale-200.png, Logo.targetsize-48_altform-unplated.png, or
+        // scale-200\Logo.png): the best one for a 32 px tile
+        public static string PickLogo(IFileSystem fs, string installDir, string rel)
+        {
+            if (string.IsNullOrEmpty(installDir) || string.IsNullOrEmpty(rel) || rel.Contains("..") || Path.IsPathRooted(rel)) return null;
+            var full = Path.Combine(installDir, rel.Replace('/', '\\'));
+            if (fs.FileExists(full)) return full;
+            var dir = Path.GetDirectoryName(full); var stem = Path.GetFileNameWithoutExtension(full); var ext = Path.GetExtension(full);
+            var cands = new List<string>();
+            try { cands.AddRange(fs.Files(dir).Where(f => { var leaf = Path.GetFileName(f); return leaf.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase) && leaf.EndsWith(ext, StringComparison.OrdinalIgnoreCase); })); } catch { }
+            try { foreach (var q in fs.Dirs(dir).Where(x => Regex.IsMatch(PathX.Leaf(x), "scale-|targetsize-", RegexOptions.IgnoreCase))) { var f = Path.Combine(q, Path.GetFileName(full)); if (fs.FileExists(f)) cands.Add(f); } } catch { }
+            Func<string, int> score = f =>
+            {
+                var l = f.ToLowerInvariant();
+                if (l.Contains("contrast-")) return -1;
+                var ts = Regex.Match(l, @"targetsize-(\d+)"); var sc = Regex.Match(l, @"scale-(\d+)");
+                var s = 10;
+                if (ts.Success) { var n = int.Parse(ts.Groups[1].Value); s = n >= 32 && n <= 64 ? 90 - Math.Abs(48 - n) : 40; }
+                else if (sc.Success) { var n = int.Parse(sc.Groups[1].Value); s = n == 200 ? 70 : n >= 100 ? 60 : 30; }
+                if (l.Contains("altform-unplated")) s += 5; else if (l.Contains("altform-")) s -= 5;
+                return s;
+            };
+            return cands.Where(f => score(f) >= 0).OrderByDescending(score).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        }
+        public static void StoreDetails(Layers l, IList<InstalledApp> apps, IList<PackageInfo> pkgs)
+        {
+            foreach (var a in apps.Where(x => x.IsStore && !x.IsSystemPackage))
+            {
+                try
+                {
+                    var p = pkgs.FirstOrDefault(x => x.FullName == a.PackageFullName); if (p == null) continue;
+                    // its own data folder: only a plain family name (never a path)
+                    if (l.Env.LocalAppData != null && !string.IsNullOrEmpty(a.PackageFamily) && Regex.IsMatch(a.PackageFamily, @"^[A-Za-z0-9][A-Za-z0-9._\-]*$") && !a.PackageFamily.Contains(".."))
+                    {
+                        var data = Path.Combine(l.Env.LocalAppData, "Packages", a.PackageFamily);
+                        if (l.Fs.DirExists(data)) a.DataFolder = data;
+                    }
+                    if (string.IsNullOrEmpty(a.InstallLocation)) continue;
+                    var m = ParseManifest(l.Fs.ReadText(Path.Combine(a.InstallLocation, "AppxManifest.xml"), 2 * 1024 * 1024)); if (m == null) continue;
+                    var dn = Resolve(m.DisplayName, p, l.Pkgs); if (!string.IsNullOrWhiteSpace(dn)) a.Name = dn;
+                    var pn = Resolve(m.Publisher, p, l.Pkgs); if (!string.IsNullOrWhiteSpace(pn)) a.Publisher = pn;
+                    a.LogoPath = PickLogo(l.Fs, a.InstallLocation, m.Logo);
+                }
+                catch { }
+            }
+        }
 
         // ---- UserAssist: ROT13 value names, 72-byte data with the last run (FILETIME) at offset 60
         public const string UserAssist = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist";
@@ -186,7 +279,16 @@ namespace HallowUninstall
         public static List<InstalledApp> All(Layers l, bool includeStore)
         {
             var apps = Win32(l.Reg);
-            if (includeStore) { try { apps.AddRange(Store(l.Pkgs)); } catch { } }
+            if (includeStore)
+            {
+                try
+                {
+                    var pkgs = l.Pkgs.All(); var store = Store(pkgs);
+                    StoreDetails(l, store, pkgs);   // v1.3: manifest names, publisher, logo, data folder
+                    apps.AddRange(store);
+                }
+                catch { }
+            }
             try { ApplyLastUsed(apps, LastRuns(l.Reg, l.Env), l.Env); } catch { }
             return apps;
         }

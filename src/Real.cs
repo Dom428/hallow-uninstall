@@ -113,6 +113,72 @@ namespace HallowUninstall
             }
             catch { return -1; }
         }
+        // v1.3: a folder's size for apps that don't say theirs. Never follows a junction / symlink / other reparse point (not even when
+        // the folder itself is one), leaves out the skip folders (another app living inside), asks stop() every few files.
+        public long Walk(string path, IList<string> skip, Func<bool> stop)
+        {
+            try
+            {
+                var root = new DirectoryInfo(path);
+                if (!root.Exists || (root.Attributes & FileAttributes.ReparsePoint) != 0) return -1;
+                try { root.EnumerateFileSystemInfos().Any(); } catch { return -1; }   // can't look inside: unknown, not 0
+                long total = 0; int n = 0; var stack = new Stack<DirectoryInfo>(); stack.Push(root);
+                while (stack.Count > 0)
+                {
+                    if (stop != null && stop()) return -1;
+                    var d = stack.Pop();
+                    try
+                    {
+                        foreach (var f in d.EnumerateFiles())
+                        {
+                            if ((++n & 255) == 0 && stop != null && stop()) return -1;
+                            if (n > 3000000) return -1;   // not a folder an app owns
+                            try { if ((f.Attributes & FileAttributes.ReparsePoint) == 0) total += f.Length; } catch { }
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        foreach (var s in d.EnumerateDirectories())
+                        {
+                            try
+                            {
+                                if ((s.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                                if (skip != null && skip.Any(x => PathX.Same(s.FullName, x))) continue;
+                                stack.Push(s);
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
+                }
+                return total;
+            }
+            catch { return -1; }
+        }
+        public string ReadText(string path, int maxBytes)
+        {
+            try { var f = new FileInfo(path); if (!f.Exists || f.Length > maxBytes) return null; using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(s, true)) return r.ReadToEnd(); }
+            catch { return null; }
+        }
+        // v1.3: the signer of a file's own (embedded) Authenticode signature, after Windows verified it - offline (cached revocation
+        // data only, no download), no UI. Catalog-signed or unsigned files: null (Hallow then doesn't claim anything).
+        public string Signer(string file)
+        {
+            try
+            {
+                if (!File.Exists(file) || Trust.Verify(file) != 0) return null;
+                var c = new System.Security.Cryptography.X509Certificates.X509Certificate2(System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file));
+                var cn = c.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
+                if (cn != null && cn.IndexOf("Hardware Compatibility", StringComparison.OrdinalIgnoreCase) >= 0) return cn;   // Microsoft signed it for its maker
+                return Trust.Org(c.Subject) ?? cn;
+            }
+            catch { return null; }
+        }
+        public string Company(string file)
+        {
+            try { var v = FileVersionInfo.GetVersionInfo(file).CompanyName; return string.IsNullOrWhiteSpace(v) ? null : v.Trim(); } catch { return null; }
+        }
         public DateTime? Created(string path) { try { return Directory.Exists(path) ? Directory.GetCreationTime(path) : File.Exists(path) ? File.GetCreationTime(path) : (DateTime?)null; } catch { return null; } }
         public string ShortcutTarget(string lnk)
         {
@@ -156,6 +222,43 @@ namespace HallowUninstall
         }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
         static extern int SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
+    }
+
+    // v1.3: WinVerifyTrust for one file's embedded signature (read only: no UI, no revocation download)
+    public static class Trust
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileInfo { public uint cbStruct; public IntPtr pcwszFilePath; public IntPtr hFile; public IntPtr pgKnownSubject; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Data
+        {
+            public uint cbStruct; public IntPtr pPolicyCallbackData, pSIPClientData; public uint dwUIChoice, fdwRevocationChecks, dwUnionChoice;
+            public IntPtr pFile; public uint dwStateAction; public IntPtr hWVTStateData, pwszURLReference; public uint dwProvFlags, dwUIContext; public IntPtr pSignatureSettings;
+        }
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode)] static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref Data data);
+        // 0 = signed and trusted
+        public static int Verify(string file)
+        {
+            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");   // WINTRUST_ACTION_GENERIC_VERIFY_V2
+            var path = Marshal.StringToHGlobalUni(file); var fi = IntPtr.Zero;
+            try
+            {
+                var info = new FileInfo { cbStruct = (uint)Marshal.SizeOf(typeof(FileInfo)), pcwszFilePath = path };
+                fi = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(FileInfo))); Marshal.StructureToPtr(info, fi, false);
+                // WTD_UI_NONE, WTD_REVOKE_NONE, WTD_CHOICE_FILE, WTD_STATEACTION_IGNORE, WTD_CACHE_ONLY_URL_RETRIEVAL
+                var d = new Data { cbStruct = (uint)Marshal.SizeOf(typeof(Data)), dwUIChoice = 2, fdwRevocationChecks = 0, dwUnionChoice = 1, pFile = fi, dwStateAction = 0, dwProvFlags = 0x1000 };
+                return WinVerifyTrust(new IntPtr(-1), ref action, ref d);   // INVALID_HANDLE_VALUE: no UI at all
+            }
+            finally { Marshal.FreeHGlobal(path); if (fi != IntPtr.Zero) Marshal.FreeHGlobal(fi); }
+        }
+        // "CN=X, O="Vendor, Inc.", L=..." -> Vendor, Inc.
+        public static string Org(string subject)
+        {
+            var m = Regex.Match(subject ?? "", "(?:^|,\\s*)O=(\"(?:[^\"]|\"\")*\"|[^,]+)");
+            if (!m.Success) return null;
+            var v = m.Groups[1].Value.Trim(); if (v.StartsWith("\"")) v = v.Substring(1, v.Length - 2).Replace("\"\"", "\"");
+            return v.Length == 0 ? null : v;
+        }
     }
 
     [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -300,6 +403,13 @@ namespace HallowUninstall
             var r = Ps("try { Remove-AppxPackage -Package '" + fullName + "' -ErrorAction Stop; 'ok' } catch { 'error ' + $_.Exception.Message }", 10 * 60000);
             if (r == null) return "it took too long";
             r = r.Trim(); return r == "ok" ? null : r.StartsWith("error ") ? r.Substring(6) : r;
+        }
+        // v1.3: a manifest's "ms-resource:" name -> the text Windows shows (SHLoadIndirectString; reads the package's resources only)
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int SHLoadIndirectString(string source, StringBuilder buf, int size, IntPtr reserved);
+        public string Indirect(string resource)
+        {
+            try { var sb = new StringBuilder(1024); return SHLoadIndirectString(resource, sb, sb.Capacity, IntPtr.Zero) == 0 && sb.Length > 0 ? sb.ToString() : null; }
+            catch { return null; }
         }
     }
 

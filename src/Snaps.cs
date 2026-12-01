@@ -26,6 +26,18 @@ namespace HallowUninstall
                     Snap.Save(w, Path.Combine(dir, "installed-" + tag + ".png"), wide, h); Done(w);
                     Make(out c, out w); w.Filter = "unused"; w.Sort = "size"; w.Go("installed");
                     Snap.Save(w, Path.Combine(dir, "installed-unused-" + tag + ".png"), wide, h); Done(w);
+                    // v1.3: Big now includes measured sizes (Tessellate CAD has no EstimatedSize; Lumafilm is a Store app with a big data folder)
+                    Make(out c, out w); w.Filter = "big"; w.Sort = "size"; w.HoverId = c.Apps.First(a => a.Name == "Tessellate CAD").Id; w.Go("installed");
+                    Snap.Save(w, Path.Combine(dir, "installed-big-" + tag + ".png"), wide, h); Done(w);
+                    // v1.3: Store apps with their manifest name, publisher, logo and data size
+                    Make(out c, out w); w.Filter = "store"; w.Go("installed");
+                    Snap.Save(w, Path.Combine(dir, "installed-store-" + tag + ".png"), wide, h); Done(w);
+                    // v1.3: the size walk running (status bar)
+                    Make(out c, out w); c.ShowMeasuring(3); w.Go("installed");
+                    Snap.Save(w, Path.Combine(dir, "installed-measuring-" + tag + ".png"), wide, h); Done(w);
+                    // v1.3: drivers in Windows' driver folder (shown only), open
+                    Make(out c, out w); w.OrphanSysDrivers = true; w.Go("orphans");
+                    Snap.Save(w, Path.Combine(dir, "orphans-drivers-full-" + tag + ".png"), wide, 0); Done(w);
                     // Orphans (the BlueStacks-like case), Advanced open, two ticked
                     Make(out c, out w); w.OrphanAdvanced = true;
                     foreach (var f in c.Orphans.Items.Where(x => x.Target == "BlueStacksDrv_nxt" || x.Title == "BlueStacks_nxt")) w.OrphanTicks.Add(f.Id);
@@ -66,14 +78,16 @@ namespace HallowUninstall
                     Snap.Save(w, Path.Combine(dir, "bulk-review-" + tag + ".png"), wide, h); Done(w);
                     MakeBulk(out c, out w); foreach (var id in Demo.BulkIds) w.AppTicks.Add(id); w.OpenBulk();
                     var b = c.Batch;
-                    b.Items[1].State = BulkState.Done; b.Items[1].Message = "Uninstalled.";   // name order: Epic, Glimmer, PowerToys, Spotify, VLC
-                    b.Items[2].State = BulkState.Done; b.Items[2].Message = "Uninstalled - restart Windows to finish."; b.Items[2].Why = BulkWhy.Restart;
-                    b.Items[0].State = BulkState.Failed; b.Items[0].Why = BulkWhy.InUse; b.Items[0].Message = "It's in use - close EpicGamesLauncher.exe and try it again.";
-                    b.Items[3].State = BulkState.Running; b.Items[3].Message = "Uninstalling quietly...";
-                    b.Items[4].Skip = true; b.Items[4].Message = "Will be skipped.";
+                    // v1.3 order: Spotify (as you) first, then the machine-wide ones under one admin prompt: Epic, Glimmer, PowerToys, VLC
+                    Func<int, BulkItem> I = n => b.ItemOf(Demo.BulkIds[n]);   // 0 Spotify, 1 VLC, 2 Epic, 3 PowerToys, 4 Glimmer
+                    I(0).State = BulkState.Done; I(0).Message = "Uninstalled.";
+                    I(2).State = BulkState.Failed; I(2).Why = BulkWhy.InUse; I(2).Message = "It's in use - close EpicGamesLauncher.exe and try it again.";
+                    b.ItemOf(Demo.GlimmerKey).State = BulkState.Running; b.ItemOf(Demo.GlimmerKey).Message = "Its uninstaller is open - answer its questions as usual (its window may be behind this one).";
+                    b.Current = b.Items.IndexOf(b.ItemOf(Demo.GlimmerKey));
+                    I(1).Skip = true; I(1).Message = "Will be skipped.";
                     w.BulkStep = "running"; w.Go("bulk");
                     Snap.Save(w, Path.Combine(dir, "bulk-running-" + tag + ".png"), wide, h);
-                    b.Items[3].State = BulkState.Paused; b.Items[3].Message = "Waiting - a full-screen game is running. It starts when the game closes."; b.Items[4].Skip = false; b.Items[4].Message = null; w.Go("bulk");
+                    b.ItemOf(Demo.GlimmerKey).State = BulkState.Paused; b.ItemOf(Demo.GlimmerKey).Message = "Waiting - a full-screen game is running. It starts when the game closes."; I(1).Skip = false; I(1).Message = null; w.Go("bulk");
                     Snap.Save(w, Path.Combine(dir, "bulk-paused-" + tag + ".png"), wide, h); Done(w);
                     MakeBulk(out c, out w); foreach (var id in Demo.BulkIds) w.AppTicks.Add(id); w.OpenBulk(); w.RunBulk();   // snap mode: the fake uninstallers run at once
                     Snap.Save(w, Path.Combine(dir, "bulk-leftovers-" + tag + ".png"), wide, h);

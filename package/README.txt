@@ -1,4 +1,13 @@
-HALLOW UNINSTALL 1.2.1 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.3 - removes apps completely, leftovers included
+
+NEW IN 1.3
+- SIZES FOR EVERY APP: apps that don't tell Windows their size get their folder measured in the background (low priority, never
+  through a junction, remembered until the app changes), so "Big" and "Biggest first" now cover everything.
+- STORE APPS show their real name, publisher and logo, and their size includes their own data folder.
+- BULK UNINSTALL: ONE ADMIN PROMPT for all machine-wide uninstallers in a batch (the leftover removal asks once more). The review
+  shows which apps share it. Skip and Cancel the rest still work between apps.
+- ORPHANS: drivers in Windows' driver folder whose maker has no app here - SHOWN ONLY, with a plain explanation. Hallow never
+  removes them; anti-cheat drivers are labelled "leave it alone".
 
 NEW IN 1.2.1
 - Update prompts show the full version number (e.g. v1.4.1).
@@ -38,7 +47,7 @@ SAFE BY DESIGN
 - Games' anti-cheat drivers (EasyAntiCheat, BattlEye, Vanguard, ACE, Denuvo ...) are never offered while a game or game
   launcher that uses them is installed. If their game is gone they appear only under "Advanced", never ticked.
 - The app runs as you. A small helper asks for admin once per removal - only when you press Remove - and does only the list
-  you ticked.
+  you ticked. In a bulk uninstall it also asks once for the machine-wide apps' own uninstallers, and runs only those.
 
 PRIVACY
 Everything stays on this PC. Other Hallow apps only see counts (apps, orphans, history entries) - never an app name, path or key.

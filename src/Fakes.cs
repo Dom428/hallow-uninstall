@@ -32,6 +32,12 @@ namespace HallowUninstall
         public string FailRecycle;                             // tests: make the bin refuse
         public bool FullScreen;                                // v1.2: "a full-screen game is running"
         public List<string> Running = new List<string>();      // v1.2: programs "running" (full paths)
+        public List<string> Junctions = new List<string>();    // v1.3: folders that are junctions / reparse points (never followed)
+        public Dictionary<string, string> Texts = new Dictionary<string, string>();       // v1.3: small text files (package manifests)
+        public Dictionary<string, string> Signers = new Dictionary<string, string>();     // v1.3: file -> who signed it (verified)
+        public Dictionary<string, string> Companies = new Dictionary<string, string>();   // v1.3: file -> CompanyName of its version info
+        public Dictionary<string, string> Resources = new Dictionary<string, string>();   // v1.3: "@{pkg? ms-resource://...}" -> text
+        public int Walked;                                     // v1.3: folders walked for sizes (tests: the cache spares walks)
 
         static readonly StringComparer IC = StringComparer.OrdinalIgnoreCase;
         public void Normalize()
@@ -41,6 +47,9 @@ namespace HallowUninstall
             Keys = k;
             Files = new Dictionary<string, long>(Files, IC); Shortcuts = new Dictionary<string, string>(Shortcuts, IC); Created = new Dictionary<string, string>(Created, IC);
             Effects = new Dictionary<string, FakeEffect>(Effects, IC);
+            Texts = new Dictionary<string, string>(Texts ?? new Dictionary<string, string>(), IC); Signers = new Dictionary<string, string>(Signers ?? new Dictionary<string, string>(), IC);
+            Companies = new Dictionary<string, string>(Companies ?? new Dictionary<string, string>(), IC); Resources = new Dictionary<string, string>(Resources ?? new Dictionary<string, string>(), IC);
+            if (Junctions == null) Junctions = new List<string>();
         }
         public static FakeWorld Load(string path)
         {
@@ -147,7 +156,26 @@ namespace HallowUninstall
         public bool DirExists(string path) { return W.Dirs.Contains(N(path), StringComparer.OrdinalIgnoreCase); }
         public bool FileExists(string path) { return W.Files.ContainsKey(N(path)); }
         static bool Child(string x, string parent) { return x.StartsWith(parent + "\\", StringComparison.OrdinalIgnoreCase) && x.IndexOf('\\', parent.Length + 1) < 0; }
-        public List<string> Dirs(string path) { var p = N(path); return W.Dirs.Where(d => Child(d, p)).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList(); }
+        public List<string> Dirs(string path) { var p = N(path); return W.Dirs.Where(d => Child(d, p) && !W.Junctions.Contains(d, StringComparer.OrdinalIgnoreCase)).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList(); }
+        // v1.3: like the real walk - nothing under a junction counts, stop() is asked for every file
+        public long Walk(string path, IList<string> skip, Func<bool> stop)
+        {
+            var p = N(path);
+            if (!DirExists(p) || W.Junctions.Any(j => PathX.SameOrInside(p, j))) return -1;
+            W.Walked++;
+            long total = 0;
+            foreach (var f in W.Files.Where(x => x.Key.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)).OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                if (stop != null && stop()) return -1;
+                if (W.Junctions.Any(j => PathX.Inside(f.Key, j))) continue;
+                if (skip != null && skip.Any(s => PathX.Inside(f.Key, s))) continue;
+                total += f.Value;
+            }
+            return total;
+        }
+        public string ReadText(string path, int maxBytes) { string t; return W.Texts.TryGetValue(N(path), out t) && t.Length <= maxBytes ? t : null; }
+        public string Signer(string file) { string t; return W.Signers.TryGetValue(N(file), out t) ? t : null; }
+        public string Company(string file) { string t; return W.Companies.TryGetValue(N(file), out t) ? t : null; }
         public List<string> Files(string path) { var p = N(path); return W.Files.Keys.Where(f => Child(f, p)).ToList(); }
         public List<string> FilesDeep(string path, string ext, int max)
         {
@@ -211,6 +239,7 @@ namespace HallowUninstall
             if (W.Packages.RemoveAll(p => p.FullName == fullName) == 0) return "not installed";
             W.Log.Add("remove-package " + fullName); return null;
         }
+        public string Indirect(string resource) { string t; return W.Resources.TryGetValue(resource ?? "", out t) ? t : null; }
     }
 
     public class FakeProcesses : IProcesses

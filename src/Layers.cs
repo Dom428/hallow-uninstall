@@ -59,6 +59,12 @@ namespace HallowUninstall
         DateTime? Created(string path);
         string ShortcutTarget(string lnk);         // null when it can't be read
         string Recycle(IList<string> paths);       // to the Recycle Bin; null = done, else what went wrong
+        // v1.3: the bytes in a folder - never following a junction or other reparse point (the folder itself included), leaving out
+        // the folders in skip; stop() is asked often (cancel). -1 = stopped, or it can't be told.
+        long Walk(string path, IList<string> skip, Func<bool> stop);
+        string ReadText(string path, int maxBytes);   // v1.3: a small text file (a Store app's manifest); null when missing or too big
+        string Signer(string file);                   // v1.3: who signed it (an embedded, verified signature) - null when unsigned or can't tell
+        string Company(string file);                  // v1.3: the maker its version info names (CompanyName) - null when none
     }
 
     public class ServiceInfo
@@ -92,6 +98,7 @@ namespace HallowUninstall
     {
         List<PackageInfo> All();
         string Remove(string fullName);            // null = done
+        string Indirect(string resource);          // v1.3: "@{<package>?ms-resource://...}" -> its text (a manifest's display name); null when it can't
     }
 
     public class ProcSpec

@@ -4,6 +4,7 @@
 //   HallowUninstall.exe                       the window (a second start brings the first one up)
 //   HallowUninstall.exe --cmd <line>          a family-pipe command (ping / status / open / menu / invoke / quit)
 //   HallowUninstall.exe --helper <plan> <sha> the elevated helper (started by the app itself, with Windows' admin prompt)
+//   HallowUninstall.exe --helper-batch <plan> <sha>  v1.3: a bulk uninstall's machine-wide uninstallers (the same helper rules, one prompt)
 //   HallowUninstall.exe --snap <folder>       PNGs of every page, dark and light, from a made-up world
 //   HallowUninstall.exe --probe [folder] [--list]  read-only counts from this PC (developer check; changes nothing)
 using System;
@@ -23,20 +24,26 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.2.1";
+        public const string Version = "1.3";
         [STAThread]
         public static int Main(string[] args)
         {
             int ci = Array.IndexOf(args, "--cmd");
             if (ci >= 0) return Family.RunCmd(ci + 1 < args.Length ? string.Join(" ", args.Skip(ci + 1)) : "");
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { Crash.Write(e.ExceptionObject as Exception, "app"); Environment.Exit(1); };
+            int bi = Array.IndexOf(args, "--helper-batch");   // v1.3: a bulk uninstall's machine-wide uninstallers (one admin prompt)
+            if (bi >= 0)
+            {
+                if (bi + 2 >= args.Length) return 2;
+                return BatchHelper.Main(args[bi + 1], args[bi + 2], () => Paths.TestMode ? FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)) : RealLayers.Make());
+            }
             int hi = Array.IndexOf(args, "--helper");
             if (hi >= 0)
             {
@@ -113,6 +120,10 @@ namespace HallowUninstall
     public static class Native
     {
         [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetThreadPriority(IntPtr thread, int priority);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+        // v1.3: THREAD_MODE_BACKGROUND_BEGIN / END - this thread's CPU, disk and memory priority go to "background"
+        public static void Background(bool on) { try { SetThreadPriority(GetCurrentThread(), on ? 0x00010000 : 0x00020000); } catch { } }
     }
 
     public class Controller
@@ -124,7 +135,7 @@ namespace HallowUninstall
         public List<InstalledApp> Apps = new List<InstalledApp>();
         public ScanResult Orphans = new ScanResult();
         public HistoryStore History;
-        public bool Scanning, Busy; public DateTime? LastScan;
+        public volatile bool Scanning, Busy; public DateTime? LastScan;
         public MainWindow Win;
         public IHelperLauncher Launcher;
         public string HelperExe = Program.ExePath;
@@ -149,29 +160,82 @@ namespace HallowUninstall
             DateTime lastCheck;
             if (!Paths.TestMode && (!DateTime.TryParse(S.LastUpdateCheck, out lastCheck) || (DateTime.Now - lastCheck).TotalHours > 20)) CheckForUpdate(false);
         }
-        void Fire() { var h = Changed; if (h != null) h(); WriteStatus(false); }
+        void Fire()
+        {
+            var h = Changed; if (h != null) h(); WriteStatus(false);
+            if (sizesPending && !Busy && !Scanning && !sizeWalking && !exiting) StartSizes();   // v1.3: a walk an uninstall paused goes on
+        }
         public void Say(string msg) { Message = msg; Fire(); }
 
         // ================================================================ scanning (read only)
         public void Rescan()
         {
             if (Scanning) return;
-            Scanning = true; Fire();
+            Scanning = true; sizeGen++; Fire();   // v1.3: a rescan stops the size walk (a new one starts after it)
             if (SnapMode) { ScanNow(); Scanning = false; Fire(); return; }
             new Thread(() =>
             {
                 List<InstalledApp> apps = null; ScanResult orph = null; string err = null;
-                try { apps = Inventory.All(L, true); orph = Scanner.Orphans(L, apps); } catch (Exception e) { err = e.Message; }
+                try
+                {
+                    apps = Inventory.All(L, true);
+                    if (S.MeasureSizes) try { Sizes.Apply(L, apps, Cache, Fmt.Now); } catch { }   // v1.3: sizes measured before (cached) at once
+                    orph = Scanner.Orphans(L, apps);
+                }
+                catch (Exception e) { err = e.Message; }
                 ui.BeginInvoke(new Action(() =>
                 {
                     Scanning = false;
                     if (apps != null) { Apps = apps; Orphans = orph; LastScan = DateTime.Now; }
                     if (err != null) Message = "The scan didn't finish: " + Crash.NoPaths(err);
                     Fire();
+                    if (apps != null) StartSizes();
                 }));
             }) { IsBackground = true, Name = "scan" }.Start();
         }
-        public void ScanNow() { Apps = Inventory.All(L, true); Orphans = Scanner.Orphans(L, Apps); LastScan = DateTime.Now; }
+        // --snap and the tests: everything at once, sizes included (fake world only)
+        public void ScanNow()
+        {
+            Apps = Inventory.All(L, true);
+            if (S.MeasureSizes) { var todo = Sizes.Apply(L, Apps, Cache, Fmt.Now); Sizes.Measure(L, todo, Apps, Cache, null, null); if (!SnapMode) Cache.Save(); }
+            Orphans = Scanner.Orphans(L, Apps); LastScan = DateTime.Now;
+        }
+
+        // ================================================================ v1.3: folder sizes (background, low priority, cached)
+        SizeCache sizeCache; volatile int sizeGen; bool sizeWalking, sizesPending;
+        public int SizesLeft;   // apps still to measure (the status bar says so)
+        public SizeCache Cache { get { if (sizeCache == null) sizeCache = SnapMode ? new SizeCache(null) : SizeCache.Load(Paths.SizeCache); return sizeCache; } }
+        public void StartSizes()
+        {
+            sizesPending = false;
+            if (!S.MeasureSizes || SnapMode) { SizesLeft = 0; return; }
+            var gen = ++sizeGen; var all = Apps.ToList(); var cache = Cache; var fake = L.IsFake;
+            sizeWalking = true;
+            new Thread(() =>
+            {
+                bool finished = false;
+                if (!fake) Native.Background(true);   // low CPU and disk priority for this thread (Windows' background mode)
+                try
+                {
+                    var todo = Sizes.Apply(L, all, cache, Fmt.Now).Where(a => !a.SizeMeasured).ToList();
+                    ui.BeginInvoke(new Action(() => { if (gen == sizeGen) { SizesLeft = todo.Count; if (Win != null) Win.SizesChanged(null); } }));
+                    finished = Sizes.Measure(L, todo, all, cache, () => gen != sizeGen || Busy || exiting,
+                        a => ui.BeginInvoke(new Action(() => { if (gen != sizeGen) return; SizesLeft = Math.Max(0, SizesLeft - 1); if (Win != null) Win.SizesChanged(a); })));
+                }
+                catch { }
+                cache.Save();
+                if (!fake) Native.Background(false);
+                ui.BeginInvoke(new Action(() =>
+                {
+                    if (gen != sizeGen) return;
+                    sizeWalking = false; SizesLeft = 0; sizesPending = !finished && !exiting;
+                    if (Win != null) Win.SizesDone();
+                }));
+            }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "sizes" }.Start();
+        }
+        public bool MeasuringSizes { get { return sizeWalking && SizesLeft > 0; } }
+        public void ShowMeasuring(int left) { if (SnapMode) { sizeWalking = true; SizesLeft = left; } }   // --snap only: the status bar while a walk runs
+        public void StopSizes() { sizeGen++; sizeWalking = false; sizesPending = false; SizesLeft = 0; if (Win != null) Win.SizesDone(); }
 
         // ================================================================ uninstalling
         // runs the app's own uninstaller (or msiexec / package removal), then the leftover scan; done(still installed?, leftovers, error)
@@ -215,12 +279,17 @@ namespace HallowUninstall
                 var entries = Bulk.Entries(b); History.Add(entries);
                 Busy = false; Fire(); done();
             };
-            if (SnapMode) { Bulk.Run(L, b, progress, ms => { }); Bulk.Leftovers(L, b); finish(); return; }
+            // v1.3: the machine-wide apps go to the elevated helper together - one admin prompt (in --snap: the same steps, in this process)
+            var viaHelper = b.Items.Any(i => i.ViaHelper);
+            if (SnapMode) { Bulk.Run(L, b, progress, ms => { }, viaHelper ? items => BatchHelper.RunInProcess(L, b, items, progress) : (Action<List<BulkItem>>)null); Bulk.Leftovers(L, b); finish(); return; }
             new Thread(() =>
             {
                 try
                 {
-                    Bulk.Run(L, b, it => ui.BeginInvoke(new Action(() => { if (progress != null) progress(it); WriteStatus(false); })), ms => Thread.Sleep(ms));
+                    Action<BulkItem> tell = it => ui.BeginInvoke(new Action(() => { if (progress != null) progress(it); WriteStatus(false); }));
+                    Action<List<BulkItem>> elevated = null;
+                    if (viaHelper) elevated = items => BatchHelper.RunViaHelper(L, b, items, Launcher, HelperExe, tell, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null, ms => Thread.Sleep(ms));
+                    Bulk.Run(L, b, tell, ms => Thread.Sleep(ms), elevated);
                     Bulk.Leftovers(L, b);
                 }
                 catch (Exception e) { b.Problem = "The batch stopped: " + Crash.NoPaths(e.Message); if (b.Left == null) b.Left = new ScanResult(); }
@@ -346,6 +415,7 @@ namespace HallowUninstall
                 { "orphanDriversServices", o.Items.Count(f => f.Kind == FindKind.Driver || f.Kind == FindKind.Service) },
                 { "orphanTasksStartup", o.Items.Count(f => f.Kind == FindKind.Task || f.Kind == FindKind.Startup) },
                 { "antiCheatAdvanced", o.Advanced.Count }, { "antiCheatProtected", o.AntiCheatProtected },
+                { "systemDriversInfo", o.SystemDrivers.Count },   // v1.3: drivers in System32\drivers whose maker has no app here (shown only)
                 { "historyEntries", History.Entries.Count }, { "scanning", Scanning }, { "busy", Busy },
                 { "bulkQueue", Batch == null ? 0 : Batch.Items.Count(i => !i.Finished && Busy) },   // v1.2: apps still to uninstall in a running batch
                 { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
@@ -417,6 +487,7 @@ namespace HallowUninstall
                 foreach (var f in svc.Where(f => f.Confidence == Conf.High)) o.WriteLine("  clear orphan " + f.KindLabel.ToLowerInvariant() + ": " + f.Target);
                 o.WriteLine("orphan tasks: " + r.Items.Count(f => f.Kind == FindKind.Task) + ", startup entries: " + r.Items.Count(f => f.Kind == FindKind.Startup));
                 o.WriteLine("anti-cheat: advanced " + r.Advanced.Count + ", protected " + r.AntiCheatProtected);
+                o.WriteLine("drivers in System32\\drivers with no app from their maker (shown only): " + r.SystemDrivers.Count + " (anti-cheat " + r.SystemDrivers.Count(f => f.AntiCheat != null) + ")");
                 if (folder != null) o.WriteLine("folder given: " + (l.Fs.DirExists(folder) ? "exists" : "missing") + ", detected as orphan: " + (r.All.Any(f => f.Kind == FindKind.Folder && PathX.Same(f.Target, folder)) ? "yes" : "no"));
                 if (list) foreach (var f in r.All) o.WriteLine("  " + f.KindLabel + " | " + f.Confidence + " | " + f.Target + (f.ValueName != null ? " | " + f.ValueName : "") + " | " + f.Reason);   // developer only: names and paths, to this console
                 return 0;

@@ -1,7 +1,7 @@
 // Hallow Uninstall - where things live, and the few settings it keeps.
 //   %APPDATA%\HallowUninstall        settings.json, status.json (counts only), crashes\
 //   %LOCALAPPDATA%\HallowUninstall   backups\ (.reg exports made before anything is deleted), history.json, plans\ (the lists the
-//                                    elevated helper is given)
+//                                    elevated helper is given), sizes.json (v1.3: measured folder sizes, this PC only)
 // Test mode: HALLOW_UNINSTALL_TESTDIR = a folder; everything goes there and only FAKE layers are ever used (no registry, disk,
 // services, tasks or packages of this PC are read or changed).
 using System;
@@ -22,6 +22,7 @@ namespace HallowUninstall
         public static string Backups { get { return Path.Combine(LocalDir, "backups"); } }
         public static string Plans { get { return Path.Combine(LocalDir, "plans"); } }
         public static string History { get { return Path.Combine(LocalDir, "history.json"); } }
+        public static string SizeCache { get { return Path.Combine(LocalDir, "sizes.json"); } }   // v1.3
         public static string FakeWorld { get { return TestMode ? Path.Combine(TestDir, "fake-world.json") : null; } }
     }
 
@@ -32,6 +33,8 @@ namespace HallowUninstall
         public bool SilentByDefault;
         public bool RestorePointByDefault = true;
         public bool BulkPreferSilent = true;   // v1.2: a bulk uninstall uses each app's quiet uninstall where it has one
+        public bool BulkOnePrompt = true;      // v1.3: a bulk uninstall's machine-wide uninstallers run through the helper - one admin prompt
+        public bool MeasureSizes = true;       // v1.3: measure the folders of apps that don't say their size (in the background, cached)
         public string LastUpdateCheck, LastCrashShown;
 
         public static bool Frozen;   // --snap: nothing is written

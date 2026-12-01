@@ -7,6 +7,32 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.3
+
+- **Folder sizes for every app**: apps that don't tell Windows their size (no `EstimatedSize`) have their install folder measured in the
+  background - one at a time, at Windows' background priority (low CPU and disk), stopped by a rescan, an uninstall or closing the app,
+  and **never through a junction or other reparse point** (not even when the folder itself is one). Another installed app living inside
+  the folder (a launcher's games) isn't counted twice. Sizes are cached in `%LOCALAPPDATA%\HallowUninstall\sizes.json` and measured
+  again when the app's version or install date changes, its folder moves, or after a month. So **Big (500 MB+)** and **Biggest first**
+  now cover everything; the size's tooltip says whether Windows or Hallow measured it, and the status bar shows the walk while it runs.
+- **Store app details**: the display name and publisher from the package manifest (`ms-resource:` names resolved by Windows - no more
+  certificate IDs as publishers), the app's own logo, and the size of the package **plus its own data folder**
+  (`%LOCALAPPDATA%\Packages\<family>`, shown as "its data").
+- **Bulk: one admin prompt for the uninstallers too**: a batch's machine-wide apps run through the elevated helper together, so Windows
+  asks **once** for all of their uninstallers (the leftover removal afterwards asks once more, as before). The review lists which apps
+  share that prompt, each on its own row. The helper is given only each app's Uninstall key and the name you reviewed - never a command
+  line or a path; it reads each entry from HKLM itself, refuses HKCU entries (anything you can write never runs as admin), refuses an
+  entry that changed since the review, and runs each app's own uninstaller exactly as before. Skip, Cancel the rest and Stop waiting
+  still work (between apps, never during one); no admin prompt appears while a full-screen game runs. Per-user and Store apps still
+  run as you, first. Setting: "Bulk uninstall: one admin prompt for all machine-wide apps" (on).
+- **Orphans: drivers in Windows' driver folder - shown only**: kernel drivers in `System32\drivers` whose embedded signature Windows
+  verifies, made by someone with no app installed here (for a driver Microsoft signed on a maker's behalf, the maker its file names),
+  that no device is using right now. Each says who made it and whether it loads at every start, with a plain explanation. **Never
+  offered for removal** (no tick boxes; the removal step refuses Windows' files anyway); anti-cheat drivers are labelled **Anti-cheat**
+  with "leave it alone". Unsigned or catalog-signed files aren't listed - Hallow only says what it can show.
+- New settings (both on): one admin prompt for bulk uninstalls; measure the folders of apps that don't say their size. `status.json`
+  gains `systemDriversInfo` (a count).
+
 ## What's new in 1.2.1
 
 - Update prompts show the full version number (e.g. v1.4.1).
@@ -44,9 +70,9 @@ that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box
 - desktop apps from all three Uninstall lists (HKLM 64-bit, HKLM 32-bit = `WOW6432Node`, HKCU), hidden the way Windows hides them
   (no name, `SystemComponent`, `ParentKeyName`, updates / KB entries), MSI products recognised (`WindowsInstaller` or `MsiExec /X{code}`);
 - Store / MSIX apps (read with `Get-AppxPackage`; frameworks and resource packages left out, Windows' own packages listed as "part of
-  Windows" and never removable);
-- icon (the app's `DisplayIcon`), publisher, version, size (`EstimatedSize`), install date, **last used** (from UserAssist, Explorer's own
-  launch counter - read only; launches of updaters / uninstallers don't count);
+  Windows" and never removable) - with their name, publisher and logo from the package manifest, and their own data folder (1.3);
+- icon (the app's `DisplayIcon`), publisher, version, size (`EstimatedSize`, else its folder measured in the background - 1.3), install
+  date, **last used** (from UserAssist, Explorer's own launch counter - read only; launches of updaters / uninstallers don't count);
 - search (name or publisher, Ctrl+F), sort (name, biggest, newest install, least used, publisher), filters (Big 500 MB+, Recent 30 days,
   Unused 90 days, Desktop / Store apps, Silent uninstall, one publisher); tick boxes for a bulk uninstall; export as CSV.
 
@@ -65,7 +91,9 @@ that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box
 - **kernel drivers and services** whose file is in such a folder ("its folder has no installed app - and it still loads at every start"),
   or whose file is missing ("its file is missing");
 - scheduled tasks and Run / RunOnce entries (HKCU, HKLM, HKLM 32-bit) pointing into an orphan folder or at a missing file;
-- nothing is ticked for you here; **Tick all high-confidence** does it in one click.
+- nothing is ticked for you here; **Tick all high-confidence** does it in one click;
+- **Drivers in Windows' driver folder** (1.3, shown only - never removable): `System32\drivers\*.sys` with a verified signature from a
+  maker that has no app here and no device using it, each with who made it; anti-cheat ones labelled as such.
 
 **History and undo** - every removal is listed with what was removed (and what couldn't be): **Restore registry backup** puts back the
 keys and startup entries in one click (`reg import` of Hallow's own backups; services and drivers come back after a restart), and the
@@ -129,6 +157,12 @@ This app deletes things, so:
   helper refuses a list outside that folder or whose hash doesn't match, runs only the admin steps on it, re-checks every one against
   the same safety rules (it may refuse; it never adds anything), writes a result file and exits. HKCU keys and your own folders are then
   removed by the app itself, as you.
+- **Bulk uninstalls (1.3): one admin prompt for the machine-wide uninstallers.** `HallowUninstall.exe --helper-batch <list> <sha256>`
+  follows the same rules (Hallow's plans folder, hash checked) and its list holds only Uninstall keys, the names you reviewed and quiet
+  yes / no. It reads each HKLM Uninstall entry itself (HKCU entries are refused), refuses one that changed since the review, runs that
+  app's own uninstaller and nothing else, reports progress in a file next to the list, and reads Skip / Cancel / Stop waiting from
+  another - which only ever make it do less.
+- **Folder sizes** are measured read-only, never through a junction / reparse point, at background priority.
 - Restoring a backup only accepts Hallow's own backups whose keys are ones Hallow is allowed to remove.
 
 ## Family
@@ -138,7 +172,8 @@ This app deletes things, so:
   settings), `quit` (refused with `error busy removing` while an uninstall or removal runs).
 - `status.json` in `%APPDATA%\HallowUninstall`: counts and states only - `installedApps`, `storeApps`, `orphans`, `orphanFolders`,
   `orphanDriversServices`, `orphanTasksStartup`, `antiCheatAdvanced`, `antiCheatProtected`, `historyEntries`, `scanning`, `busy`, `bulkQueue`
-  (1.2: apps still to uninstall in a running batch), `look`, `lastCrash`. Never an app name, path or key.
+  (1.2: apps still to uninstall in a running batch), `systemDriversInfo` (1.3: drivers in `System32\drivers` shown only), `look`,
+  `lastCrash`. Never an app name, path or key.
 - `theme.json` light / dark + the Hallow accent (own accent: mint `#8FD3C8`); crash reports in `%APPDATA%\HallowUninstall\crashes` with
   paths and registry keys scrubbed; updates from GitHub releases of `Dom428/hallow-uninstall` (asks first, checks SHA-256).
 - Per-monitor DPI v2 manifest; icons from the siblings' `Icons.g.cs` (`tools\gen-icons.ps1`); app icon `tools\make-icon.ps1`.
@@ -158,13 +193,18 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 - **No install monitoring / tracing.** Revo's "traced" mode logs what an installer writes; Hallow only looks afterwards, by names, paths
   and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
   shared DLLs) are not found - deliberately: `Classes` is never touched.
-- **Bulk uninstall runs each app's own uninstaller**, so each machine-wide one brings up Windows' own admin prompt (unless Hallow runs
-  as admin) - only the leftover removal is one prompt for the whole batch. Uninstallers without a quiet mode still need you to click
-  through them. Forced uninstall ("Skip to leftovers") never ticks anything, as Windows still lists the app.
+- **Bulk uninstall runs each app's own uninstaller.** The machine-wide ones share one admin prompt (1.3), and the leftover removal is one
+  more - two in all for a batch, never one per app. Per-user and Store apps run as you. Uninstallers without a quiet mode still need you
+  to click through them (their windows open from the elevated helper). Forced uninstall ("Skip to leftovers") never ticks anything, as
+  Windows still lists the app.
+- **Measured sizes** are what's in the app's folder (and a Store app's data folder) - not its settings elsewhere, and nothing behind a
+  junction; an app with no known folder stays "-".
 - **No deep file search** of the whole disk; only the usual places (Program Files x2, `AppData\Local\Programs`, ProgramData, AppData
   Roaming / Local / LocalLow, Documents, Start menu, Desktop).
-- **Store apps**: removed for your account only (not provisioned for new users); their sizes and install dates aren't shown; publisher
-  display names of Store-signed apps are often just an ID.
+- **Store apps**: removed for your account only (not provisioned for new users); their install dates aren't shown; a name or publisher
+  the manifest gives only as a resource Windows can't resolve stays as before (the package name / certificate ID).
+- **Drivers in `System32\drivers`** are shown only when their own signature can be verified offline; catalog-signed and unsigned ones
+  aren't judged, and a driver kept for a device that's unplugged right now can look unused. Hallow never removes them.
 - **"Last used"** is only what UserAssist recorded (apps started from Start / Explorer / shortcuts); apps started by launchers or services
   show "-". "Unused" is an estimate.
 - **Orphan folders in ProgramData** are often data or licences of apps installed under a different name: they're Medium and never ticked.
@@ -179,7 +219,7 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 
 ```powershell
 .\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
-tests\UninstallTests.exe  # 312 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
+tests\UninstallTests.exe  # 402 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
 .\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 860 px (the minimum), plus the confirmation dialogs, from a made-up PC (Demo.cs)
 .\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
 ```

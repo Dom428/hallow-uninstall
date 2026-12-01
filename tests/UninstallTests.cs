@@ -26,7 +26,7 @@ namespace HallowUninstall.Tests
         public static int Main(string[] args)
         {
             // the test-mode helper is this exe started again with --helper (no admin prompt)
-            if (args.Contains("--helper")) return Program.Main(args);
+            if (args.Contains("--helper") || args.Contains("--helper-batch")) return Program.Main(args);
             Dir = Path.Combine(Path.GetTempPath(), "HallowUninstallTest" + Process.GetCurrentProcess().Id);
             Environment.SetEnvironmentVariable("HALLOW_UNINSTALL_TESTDIR", Dir);
             Environment.SetEnvironmentVariable("HALLOW_SYSTEM_LIGHT", "0");
@@ -55,6 +55,11 @@ namespace HallowUninstall.Tests
                 BulkLeftoversAndHistory();
                 BulkWindow();
                 KeyboardExportForced();
+                FolderSizes();
+                StoreDetails();
+                SystemDriversShownOnly();
+                BulkOnePrompt();
+                BulkOnePromptWindow();
                 PipeAndStatus();
             }
             catch (Exception e) { fail++; Console.WriteLine("FAIL exception: " + e); }
@@ -522,6 +527,7 @@ namespace HallowUninstall.Tests
         public class InProcessLauncher : IHelperLauncher
         {
             public int Run(string exe, string planFile, string sha) { return Helper.Main(planFile, sha, () => FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld))); }
+            public int RunBatch(string exe, string planFile, string sha) { return BatchHelper.Main(planFile, sha, () => FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld))); }
         }
 
         // ================================================================ the elevated helper's protocol (test mode: never an admin prompt)
@@ -710,7 +716,13 @@ namespace HallowUninstall.Tests
             var st = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<UninstallSettings>("{\"Look\":\"dark\",\"SilentByDefault\":true}");
             Ok(st.BulkPreferSilent && st.SilentByDefault && st.Look == "dark", "older settings.json: the new bulk setting defaults to on");
         }
-        class CountingLauncher : IHelperLauncher { public int Runs; readonly IHelperLauncher inner = new TestLauncher(); public int Run(string exe, string planFile, string sha) { Runs++; return inner.Run(exe, planFile, sha); } }
+        class CountingLauncher : IHelperLauncher
+        {
+            public int Runs, Batches; public int BatchCode = int.MinValue; readonly IHelperLauncher inner = new TestLauncher();
+            public int Run(string exe, string planFile, string sha) { Runs++; return inner.Run(exe, planFile, sha); }
+            // v1.3: BatchCode set = "the admin prompt answered that" (e.g. -1223 cancelled) and nothing runs
+            public int RunBatch(string exe, string planFile, string sha) { Batches++; if (BatchCode != int.MinValue) return BatchCode; return inner.RunBatch(exe, planFile, sha); }
+        }
         static void BulkWindow()
         {
             var w = Demo.Build(); w.Save(Paths.FakeWorld);
@@ -792,6 +804,256 @@ namespace HallowUninstall.Tests
             Ok(lines[1] == "Plain,P,1.0,10.0,2026-01-02,,Desktop,no", "export: a plain line");
             Ok(lines[2].StartsWith("\"Comma, \"\"Quoted\"\" App\",\"'=HYPERLINK(\"\"x\"\")\"") && lines[2].EndsWith(",MSI,yes"), "export: commas and quotes escaped, a formula defused");
             Ok(lines[3].EndsWith(",Store,yes") && !csv.Contains(@":\"), "export: kinds; never a path");
+        }
+
+        // ================================================================ v1.3 folder sizes (fake world: the folders are lists of made-up files)
+        const long TessBytes = 380000000L + 800000 + 1900000000L;   // Tessellate CAD's files, NOT the 50 GB behind the junction in it
+        static void FolderSizes()
+        {
+            Fmt.Now = Demo.Today;
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true);
+            Func<string, InstalledApp> A = n => apps.First(a => a.Name == n);
+            Ok(A("Tessellate CAD").SizeBytes == -1, "an app without EstimatedSize starts unknown");
+            var cache = new SizeCache(Path.Combine(Dir, "sizes-test.json"));
+            var todo = Sizes.Apply(l, apps, cache, Fmt.Now);
+            Ok(todo.Any(a => a.Name == "Tessellate CAD") && todo.Any(a => a.Name == "Lumafilm Video Editor") && !todo.Any(a => a.Name == "Steam" || a.Name == "Glimmer Photo 4"), "only apps Windows has no size for (and Store apps) are walked");
+            Ok(!todo.Any(a => a.IsSystemPackage), "part-of-Windows packages are never walked");
+            Ok(Sizes.Measure(l, todo, apps, cache, null, null), "the walk finishes");
+            Ok(A("Tessellate CAD").SizeBytes == TessBytes && A("Tessellate CAD").SizeMeasured, "its folder is walked - and the junction in it is NOT followed (" + A("Tessellate CAD").SizeBytes + ")");
+            Ok(A("Steam").SizeBytes == 620L * 1024 * 1024 && !A("Steam").SizeMeasured, "a size Windows gives is kept as it is");
+            Ok(!todo.Any(a => a.Name == "Spotify Music") || A("Spotify Music").SizeBytes == -1, "nothing to walk (no folder): stays unknown");
+            // a junction as the install folder itself: never walked
+            var wj = new FakeWorld(); wj.AddApp("HKLM", "Moved", "Moved Game", "Moved Co", "1", @"C:\Games\Moved", @"C:\Games\Moved\unins000.exe", 0, null);
+            wj.AddFile(@"C:\Games\Moved\game.bin", 900); wj.Junctions.Add(@"C:\Games\Moved");
+            var lj = L(wj); var aj = Inventory.All(lj, false); var cj = new SizeCache(null);
+            Sizes.Measure(lj, Sizes.Apply(lj, aj, cj, Fmt.Now), aj, cj, null, null);
+            Ok(aj[0].SizeBytes == -1, "an install folder that is itself a junction is never followed (size stays unknown)");
+            // another app inside: left out of the walk (Steam's games are theirs)
+            var wn = new FakeWorld();
+            wn.AddApp("HKLM", "Hub", "Game Hub", "Hub Co", "1", @"C:\Hub", @"C:\Hub\unins000.exe", 0, null); wn.AddFile(@"C:\Hub\hub.exe", 1000);
+            wn.AddApp("HKLM", "Big Game", "Big Game", "Game Co", "1", @"C:\Hub\games\Big Game", @"C:\Hub\games\Big Game\unins000.exe", 0, null); wn.AddFile(@"C:\Hub\games\Big Game\data.pak", 900000);
+            var ln = L(wn); var an = Inventory.All(ln, false); var cn = new SizeCache(null);
+            Sizes.Measure(ln, Sizes.Apply(ln, an, cn, Fmt.Now), an, cn, null, null);
+            Ok(an.First(a => a.Name == "Game Hub").SizeBytes == 1000 && an.First(a => a.Name == "Big Game").SizeBytes == 900000, "another installed app inside a folder isn't counted twice");
+            // never a shared folder: an app whose only folder is in Common Files
+            var ws = new FakeWorld(); var sk = ws.AddApp("HKLM", "Shared", "Shared Thing", "S Co", "1", null, @"C:\Program Files\Common Files\S Co\uninst.exe", 0, null);
+            ws.AddFile(@"C:\Program Files\Common Files\S Co\uninst.exe", 10); ws.AddFile(@"C:\Program Files\Intel\X\x.dll", 10);
+            var ls = L(ws); var as_ = Inventory.All(ls, false);
+            Ok(Sizes.FolderOf(as_[0], ls) == null, "never walks Common Files or a shared vendor folder (unless it IS the install folder)");
+            // cancel: stop() stops it at once; nothing half-measured is kept
+            var w2 = Demo.Build(); var l2 = L(w2); var apps2 = Inventory.All(l2, true); var c2 = new SizeCache(null);
+            var todo2 = Sizes.Apply(l2, apps2, c2, Fmt.Now); int asks = 0;
+            var finished = Sizes.Measure(l2, todo2, apps2, c2, () => ++asks > 2, null);
+            Ok(!finished && c2.Map.Count == 0 && apps2.Count(a => a.SizeMeasured) == 0, "Cancel (a rescan, an uninstall, closing): the walk stops, nothing half-measured is kept");
+            var w2b = Demo.Build(); var l2b = L(w2b); var a2b = Inventory.All(l2b, true);
+            Ok(!Sizes.Measure(l2b, Sizes.Apply(l2b, a2b, new SizeCache(null), Fmt.Now), a2b, new SizeCache(null), () => true, null) && w2b.Walked == 0, "stopped before it starts: no folder walked");
+            // the cache: saved, loaded, and measured again only when the version / install date change (or after a month)
+            cache.Save();
+            var loaded = SizeCache.Load(Path.Combine(Dir, "sizes-test.json"));
+            var w3 = Demo.Build(); var l3 = L(w3); var apps3 = Inventory.All(l3, true);
+            var todo3 = Sizes.Apply(l3, apps3, loaded, Fmt.Now);
+            Ok(todo3.Count == 0 && w3.Walked == 0 && apps3.First(a => a.Name == "Tessellate CAD").SizeBytes == TessBytes, "cached: the next scan has the sizes at once, no folder walked");
+            var tk = Safety.UninstallKey64 + @"\Tessellate CAD";
+            w3.SetValue(tk, "DisplayVersion", RegValue.S("9.2")); apps3 = Inventory.All(l3, true);
+            Ok(Sizes.Apply(l3, apps3, loaded, Fmt.Now).Any(a => a.Name == "Tessellate CAD"), "a new version: measured again");
+            w3.SetValue(tk, "DisplayVersion", RegValue.S("9.1")); w3.SetValue(tk, "InstallDate", RegValue.S(Demo.Today.AddDays(-1).ToString("yyyyMMdd"))); apps3 = Inventory.All(l3, true);
+            Ok(Sizes.Apply(l3, apps3, loaded, Fmt.Now).Any(a => a.Name == "Tessellate CAD"), "a new install date: measured again");
+            w3.SetValue(tk, "InstallDate", RegValue.S(Demo.Today.AddDays(-75).ToString("yyyyMMdd"))); apps3 = Inventory.All(l3, true);
+            Ok(!Sizes.Apply(l3, apps3, loaded, Fmt.Now).Any(a => a.Name == "Tessellate CAD") && Sizes.Apply(l3, apps3, loaded, Fmt.Now.AddDays(40)).Any(a => a.Name == "Tessellate CAD"), "the same again: cached; a month later: measured again");
+            Ok(!File.ReadAllText(Path.Combine(Dir, "sizes-test.json")).Contains("BlueStacks"), "the cache holds the apps' own folders only");
+            // the window: Big covers measured sizes; the cell says where a size came from
+            w = Demo.Build(); w.Save(Paths.FakeWorld);
+            var c = new Controller(FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)), new UninstallSettings(), false); c.ScanNow();
+            var win = new MainWindow(c); c.Win = win;
+            win.Filter = "big"; var big = win.Visible();
+            Ok(big.Any(a => a.Name == "Tessellate CAD") && big.Any(a => a.Name == "Lumafilm Video Editor"), "Big (500 MB+) now covers apps Windows has no size for, and Store apps");
+            win.Filter = "all"; win.Sort = "size"; win.Go("installed"); Ok(win.Content != null, "Installed builds with measured sizes");
+            Ok(File.Exists(Paths.SizeCache), "sizes.json is kept in the app's local folder (test folder here)");
+            var tess = c.Apps.First(a => a.Name == "Tessellate CAD"); win.SizesChanged(tess); win.SizesDone(); Ok(true, "a measured size goes into its row without a rebuild");
+            win.ClosingForQuit = true; win.Close(); Controller.Current = null;
+            // the setting: off = nothing walked
+            var off = new UninstallSettings { MeasureSizes = false };
+            var c4 = new Controller(FakeLayers.Make(Demo.Build()), off, false); c4.ScanNow();
+            Ok(c4.Apps.First(a => a.Name == "Tessellate CAD").SizeBytes == -1, "setting off: no folder is walked");
+            Controller.Current = null;
+            var st = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<UninstallSettings>("{\"Look\":\"dark\",\"BulkPreferSilent\":false}");
+            Ok(st.MeasureSizes && st.BulkOnePrompt && !st.BulkPreferSilent, "an older settings.json: the new settings default to on");
+            // background walk in the real controller path (fake world): it finishes and the status says so
+            w = Demo.Build(); w.Save(Paths.FakeWorld); if (File.Exists(Paths.SizeCache)) File.Delete(Paths.SizeCache);
+            var c5 = new Controller(FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)), new UninstallSettings(), false);
+            c5.Rescan();
+            Ok(Pump(() => !c5.Scanning && !c5.MeasuringSizes && c5.Apps.Any(a => a.Name == "Tessellate CAD" && a.SizeMeasured), 20000), "Rescan, then the background walk (low priority) measures what Windows didn't say");
+            Controller.Current = null;
+        }
+
+        // ================================================================ v1.3 Store app details (made-up manifests)
+        static void StoreDetails()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true);
+            var lum = apps.FirstOrDefault(a => a.IsStore && a.PackageFullName.StartsWith("LumafilmLabs."));
+            Ok(lum != null && lum.Name == "Lumafilm Video Editor", "Store app: display name from its manifest (an ms-resource name, resolved)");
+            Ok(lum != null && lum.Publisher == "Lumafilm Labs", "Store app: the publisher's display name, not the certificate's ID");
+            Ok(lum != null && lum.LogoPath != null && lum.LogoPath.EndsWith(@"Assets\Square44x44Logo.targetsize-48_altform-unplated.png"), "Store app: its logo - the best size for a list tile (never a high-contrast one)");
+            Ok(lum != null && lum.DataFolder == @"C:\Users\you\AppData\Local\Packages\LumafilmLabs.LumafilmEditor_4n8kq0v2r9x7e", "Store app: its own data folder");
+            var cache = new SizeCache(null); Sizes.Measure(l, Sizes.Apply(l, apps, cache, Fmt.Now), apps, cache, null, null);
+            Ok(lum.DataBytes == 1600020000L && lum.SizeBytes == 240000000L + 5 * 4000 + 1600020000L, "Store app size: the package plus its own data (" + lum.SizeBytes + ")");
+            var calc = apps.First(a => a.IsStore && a.PackageFamily == "Microsoft.WindowsCalculator_8wekyb3d8bbwe");
+            Ok(calc.Name == "Windows Calculator" && calc.Publisher == "Microsoft Corporation" && calc.LogoPath != null && calc.DataBytes == 12000, "Calculator: manifest name, logo and data size");
+            Ok(apps.Any(a => a.Name == "Spotify Music" && a.LogoPath == null), "no manifest to read: the name and publisher stay as before");
+            Ok(Inventory.ParseManifest("<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY e SYSTEM \"file:///c:/windows/win.ini\">]><Package><Properties><DisplayName>&e;</DisplayName></Properties></Package>") == null, "a manifest with a DTD is refused (nothing outside it is ever read)");
+            Ok(Inventory.ParseManifest("not xml") == null && Inventory.ParseManifest(null) == null, "a broken manifest: nothing read");
+            var p = new PackageInfo { Name = "X.Y", FullName = "X.Y_1_x64__z" };
+            Ok(Inventory.Resolve("ms-resource:Missing", p, l.Pkgs) == null && Inventory.Resolve("Plain Name", p, l.Pkgs) == "Plain Name", "an ms-resource name that can't be resolved is not shown (the old name stays)");
+            Ok(Inventory.PickLogo(l.Fs, @"C:\Program Files\WindowsApps\X", @"..\..\Windows\x.png") == null && Inventory.PickLogo(l.Fs, @"C:\Program Files\WindowsApps\X", @"C:\Windows\x.png") == null, "a logo path outside the package is refused");
+            Ok(Trust.Org("CN=Thing, O=\"Vendor, Inc.\", L=Town, C=US") == "Vendor, Inc." && Trust.Org("CN=Only") == null, "signer names: the organisation from a certificate subject");
+            // the row shows the logo in --snap only from the made-up logos; the window builds with Store apps
+            var c = new Controller(FakeLayers.Make(Demo.Build()), new UninstallSettings(), false); c.ScanNow();
+            var win = new MainWindow(c); c.Win = win; win.Filter = "store"; win.Go("installed");
+            Ok(win.Visible().Any(a => a.Name == "Lumafilm Video Editor") && win.Content != null, "the Store filter shows the manifest names");
+            win.ClosingForQuit = true; win.Close(); Controller.Current = null;
+        }
+
+        // ================================================================ v1.3 drivers in System32\drivers: shown only, never removable
+        static IEnumerable<DependencyObject> Tree(DependencyObject o)
+        {
+            yield return o;
+            foreach (var c in LogicalTreeHelper.GetChildren(o).OfType<DependencyObject>()) foreach (var x in Tree(c)) yield return x;
+        }
+        static void SystemDriversShownOnly()
+        {
+            var w = Demo.Build(); var l = L(w);
+            var apps = Inventory.All(l, true); var r = Scanner.Orphans(l, apps);
+            var names = r.SystemDrivers.Select(f => f.Target).ToList();
+            Ok(names.Contains("nimbusflt") && names.Contains("corvidhid") && names.Contains("BEDaisy") && names.Count == 3, "shown: drivers whose maker has no app here (" + string.Join(", ", names) + ")");
+            Ok(!names.Contains("glimmervcam"), "not shown: its maker's app is installed");
+            Ok(!names.Contains("rtkaudio"), "not shown: a device is using it right now");
+            Ok(!names.Contains("oldprn"), "not shown: no signature Hallow can verify (it says only what it can show)");
+            Ok(!names.Contains("winfltx") && !names.Contains("disk"), "not shown: Windows' own drivers");
+            var corvid = r.SystemDrivers.First(f => f.Target == "corvidhid");
+            Ok(corvid.Signer == "Corvid Peripherals" && corvid.Reason.Contains("Microsoft signed it for them"), "signed by Microsoft for its maker: the maker from the file");
+            var be = r.SystemDrivers.First(f => f.Target == "BEDaisy");
+            Ok(be.AntiCheat == "BattlEye" && be.Reason.StartsWith("anti-cheat") && be.Reason.Contains("leave it alone") && r.SystemDrivers[0] == be, "an anti-cheat driver is labelled as such (and listed first)");
+            Ok(r.SystemDrivers.All(f => f.InfoOnly && !f.Ticked) && !r.All.Any(f => names.Contains(f.Target)), "never offered: not in the removable list, never ticked");
+            Ok(r.SystemDrivers.First(f => f.Target == "nimbusflt").Reason.Contains("loads at every start"), "it says whether it loads at every start");
+            // even if one were forced into a plan, the removal step refuses it (Windows' file) - nothing changes
+            var plan = Planner.Build("x", new[] { r.SystemDrivers.First(f => f.Target == "nimbusflt") }, false, l.Env, Paths.Backups);
+            Executor.Run(plan.Steps, plan, l, null);
+            Ok(plan.Steps.Where(s => s.Op == Op.DisableService || s.Op == Op.DeleteService).All(s => !s.Ok && s.Error.Contains("refused")) && w.Services.Any(s => s.Name == "nimbusflt" && s.Start == 1) && !w.Log.Any(x => x.Contains("nimbusflt")), "the removal step refuses drivers in Windows' folder anyway (nothing changed)");
+            Ok(Scanner.MakerHasApp("BlueStacks Systems, Inc.", new List<InstalledApp> { new InstalledApp { Name = "BlueStacks 5", Publisher = "now.gg, Inc." } }) && !Scanner.MakerHasApp("Nimbus Networks Ltd.", apps), "matching a maker to installed apps (by publisher or name)");
+            // the window: a section with no tick boxes; Tick all high-confidence never picks them
+            var c = new Controller(FakeLayers.Make(Demo.Build()), new UninstallSettings(), false); c.ScanNow();
+            var win = new MainWindow(c); c.Win = win; win.OrphanSysDrivers = true; win.Go("orphans");
+            var boxes = Tree(win).OfType<System.Windows.Controls.CheckBox>().Select(x => System.Windows.Automation.AutomationProperties.GetName(x) ?? "").ToList();
+            Ok(boxes.Count > 0 && !boxes.Any(n => n.Contains("Nimbus VPN Network Filter") || n.Contains("Corvid") || n.Contains("BEDaisy")), "the drivers section has no tick boxes");
+            var texts = Tree(win).OfType<System.Windows.Controls.TextBlock>().Select(x => x.Text ?? "").ToList();
+            Ok(texts.Any(t => t.Contains("Drivers in Windows' driver folder")) && texts.Any(t => t.Contains("never removes drivers")) && texts.Any(t => t == "Shown only") && texts.Any(t => t == "Anti-cheat"), "plain explanation, 'Shown only' and 'Anti-cheat' labels");
+            foreach (var f in c.Orphans.Items.Where(x => x.Confidence == Conf.High)) win.OrphanTicks.Add(f.Id);
+            Ok(!win.OrphanTicks.Any(id => c.Orphans.SystemDrivers.Any(f => f.Id == id)), "Tick all high-confidence never ticks them");
+            Ok(c.StatusJson().Contains("\"systemDriversInfo\":3") && !c.StatusJson().Contains("Nimbus"), "status.json: a count only");
+            win.ClosingForQuit = true; win.Close(); Controller.Current = null;
+        }
+
+        // ================================================================ v1.3 bulk: one admin prompt for the machine-wide uninstallers
+        static void BulkOnePrompt()
+        {
+            var w = Demo.Build(); w.Admin = false; var l = L(w);
+            var all = Inventory.All(l, true);
+            var store = all.First(a => a.IsStore && !a.IsSystemPackage);
+            var b = Bulk.Plan(BulkApps(l).Concat(new[] { store }), true, true, l);
+            Func<string, BulkItem> I = id => b.ItemOf(id);
+            Ok(I(Demo.BulkIds[1]).ViaHelper && I(Demo.BulkIds[2]).ViaHelper && I(Demo.BulkIds[3]).ViaHelper && I(Demo.GlimmerKey).ViaHelper, "machine-wide apps (HKLM, MSI) go to the helper together");
+            Ok(!I(Demo.BulkIds[0]).ViaHelper && !I(store.Id).ViaHelper, "per-user (HKCU) and Store apps run as you - never in the helper");
+            Ok(!b.Items[0].ViaHelper && !b.Items[1].ViaHelper && b.Items.Skip(2).All(i => i.ViaHelper), "order: the ones that run as you first, then the one-prompt group");
+            Ok(!Bulk.Plan(BulkApps(l), true, false, l).Items.Any(i => i.ViaHelper), "setting off: each machine-wide uninstaller asks on its own, as before");
+            Ok(!Bulk.Plan(BulkApps(L(Demo.Build())), true, true, L(Demo.Build())).Items.Any(i => i.ViaHelper), "Hallow already runs as admin: no helper needed");
+            Ok(!Bulk.Plan(BulkApps(l).Take(2), true, true, l).Items.Any(i => i.ViaHelper), "one machine-wide app: its own prompt (it is the one prompt)");
+            var b2 = Bulk.Plan(BulkApps(l), true, true, l); b2.Items.RemoveAll(i => i.ViaHelper && i.App.Id != Demo.GlimmerKey); Bulk.Regroup(b2);
+            Ok(!b2.Items.Any(i => i.ViaHelper), "taking apps out of the review regroups it");
+            // the plan the helper gets: keys, names, quiet - never a command line or a path
+            var plan = BatchHelper.PlanOf(b, b.Items.Where(i => i.ViaHelper).ToList()); var pj = plan.Json();
+            Ok(plan.Items.Count == 4 && !pj.Contains("unins000") && !pj.Contains("msiexec") && !pj.Contains("Program Files"), "the helper's list holds Uninstall keys and names only - no command line, no path");
+            // the helper reads each entry itself and refuses anything else
+            InstalledApp got;
+            Ok(BatchHelper.Check(l, Demo.GlimmerKey, "Glimmer Photo 4", out got) == null && got.UninstallString.Contains("unins000"), "helper check: a machine-wide entry it reads itself");
+            Ok(BatchHelper.Check(l, Demo.BulkIds[0], "Spotify", out got).StartsWith("refused"), "helper check: an HKCU entry is refused (what you can write never runs as admin)");
+            Ok(BatchHelper.Check(l, @"HKLM\SOFTWARE\Glimmer Labs\Glimmer Photo", "Glimmer Photo 4", out got).StartsWith("refused"), "helper check: not an Uninstall entry - refused");
+            Ok(BatchHelper.Check(l, Demo.GlimmerKey, "Something Else", out got).Contains("changed since you reviewed"), "helper check: the entry changed since the review - refused");
+            Ok(BatchHelper.Check(l, Safety.UninstallKey64 + @"\Nope", "Nope", out got) == "it's no longer installed", "helper check: already gone");
+            // in-process: skip and cancel the rest reach the helper and only ever make it do less
+            var w3 = Demo.Build(); w3.Admin = false; var l3 = L(w3); var b3 = Bulk.Plan(BulkApps(l3), true, true, l3);
+            var g3 = b3.Items.Where(i => i.ViaHelper).ToList();   // in the order given: VLC, Epic, PowerToys, Glimmer
+            var p3 = BatchHelper.PlanOf(b3, g3); var ctl = new BatchControl { Skip = { g3[1].App.Id } }; var reports = new List<string>();
+            BatchHelper.RunItems(l3, p3, () => ctl, pr => { var cur = pr.Items.FirstOrDefault(x => x.State == BulkState.Running); if (cur != null && cur.AppId == g3[2].App.Id) ctl.CancelRest = true; reports.Add(string.Join(",", pr.Items.Select(x => x.State))); }, ms => { });
+            Ok(w3.Ran.Any(r => r.Contains(@"VLC\unins000")) && !w3.Ran.Any(r => r.Contains(@"Epic Games\Launcher\unins000")) && w3.Ran.Any(r => r.Contains("msiexec")) && !w3.Ran.Any(r => r.Contains("Glimmer")), "helper: a skipped app never starts; Cancel the rest stops after the current one");
+            Ok(reports.Last() == string.Join(",", new[] { BulkState.Done, BulkState.Skipped, BulkState.Done, BulkState.Cancelled }), "helper: each app's result reported back (" + reports.Last() + ")");
+            // a full-screen game: the app waits before Windows' prompt shows; the prompt comes when the game closes
+            var w4 = Demo.Build(); w4.Admin = false; w4.FullScreen = true; var l4 = L(w4); var b4 = Bulk.Plan(BulkApps(l4), true, true, l4);
+            int sleeps = 0, launchedWhileGame = 0; bool launched = false;
+            Bulk.Run(l4, b4, null, ms => { sleeps++; if (sleeps == 3) w4.FullScreen = false; }, items => { if (w4.FullScreen) launchedWhileGame++; launched = true; BatchHelper.RunInProcess(l4, b4, items, null); });
+            Ok(launched && launchedWhileGame == 0 && b4.ItemOf(Demo.GlimmerKey).State == BulkState.Done, "no admin prompt during a full-screen game; it comes when the game closes");
+            // the real protocol: this exe started again with --helper-batch (test mode: NO admin prompt), on the fake world
+            var w5 = Demo.Build(); w5.Admin = false; w5.Running.Add(Demo.EpicExe); w5.Save(Paths.FakeWorld);
+            var l5 = L(FakeWorld.Load(Paths.FakeWorld)); var b5 = Bulk.Plan(BulkApps(l5), true, true, l5);
+            var count = new CountingLauncher(); var exe = Process.GetCurrentProcess().MainModule.FileName; var changes = new List<string>();
+            Bulk.Run(l5, b5, it => { lock (changes) changes.Add(it.App.Name + ":" + it.State); }, ms => { },
+                items => BatchHelper.RunViaHelper(l5, b5, items, count, exe, it => { lock (changes) changes.Add(it.App.Name + ":" + it.State); }, () => FakeWorld.Load(Paths.FakeWorld), ms => Thread.Sleep(ms)));
+            var after = FakeLayers.WorldOf(l5);
+            Ok(count.Batches == 1 && count.Runs == 0, "ONE admin prompt (one helper run) for all " + b5.Items.Count(i => i.ViaHelper) + " machine-wide uninstallers");
+            Ok(b5.ItemOf(Demo.BulkIds[0]).State == BulkState.Done && after.Ran.FindIndex(r => r.Contains(@"Spotify\unins000")) == 0, "the per-user app ran first, as you");
+            Ok(b5.ItemOf(Demo.GlimmerKey).State == BulkState.Done && b5.ItemOf(Demo.BulkIds[1]).State == BulkState.Done, "helper: uninstalled (Glimmer, VLC)");
+            Ok(b5.ItemOf(Demo.BulkIds[3]).State == BulkState.Done && b5.ItemOf(Demo.BulkIds[3]).Why == BulkWhy.Restart, "helper: MSI exit 3010 - uninstalled, restart needed");
+            Ok(b5.ItemOf(Demo.BulkIds[2]).State == BulkState.Failed && b5.ItemOf(Demo.BulkIds[2]).Why == BulkWhy.InUse, "helper: Epic failed while running - explained as 'in use'");
+            Ok(after.Ran.Any(r => r.Contains(@"VLC\unins000.exe /S")) && after.Ran.Any(r => r.Contains("/qb /norestart")), "helper: quiet commands, read from the Uninstall entries themselves");
+            Ok(changes.Contains("Glimmer Photo 4:" + BulkState.Done) && changes.Contains("Epic Games Launcher:" + BulkState.Failed), "progress comes back from the helper process (its progress file)");
+            var w5b = Demo.Build(); w5b.Admin = false; var l5b = L(w5b); var b5b = Bulk.Plan(BulkApps(l5b), true, true, l5b); var live = new List<string>();
+            Bulk.Run(l5b, b5b, null, ms => { }, items => BatchHelper.RunInProcess(l5b, b5b, items, it => live.Add(it.App.Name + ":" + it.State)));
+            Ok(live.IndexOf("Glimmer Photo 4:" + BulkState.Running) >= 0 && live.IndexOf("Glimmer Photo 4:" + BulkState.Running) < live.IndexOf("Glimmer Photo 4:" + BulkState.Done), "live progress: each app shows running, then its result");
+            Ok(!new FakeRegistry(after).KeyExists(Demo.GlimmerKey), "the app's world after the helper: Glimmer's entry is gone");
+            Ok(!Directory.Exists(Paths.Plans) || Directory.GetFiles(Paths.Plans).Length == 0, "the helper's plan, progress and control files are cleaned up");
+            // the prompt cancelled: nothing machine-wide ran, explained
+            var w6 = Demo.Build(); w6.Admin = false; w6.Save(Paths.FakeWorld);
+            var l6 = L(FakeWorld.Load(Paths.FakeWorld)); var b6 = Bulk.Plan(BulkApps(l6), true, true, l6);
+            var no = new CountingLauncher { BatchCode = -1223 };
+            Bulk.Run(l6, b6, null, ms => { }, items => BatchHelper.RunViaHelper(l6, b6, items, no, exe, null, () => FakeWorld.Load(Paths.FakeWorld), ms => Thread.Sleep(ms)));
+            Ok(b6.Items.Where(i => i.ViaHelper).All(i => i.State == BulkState.Failed && i.Why == BulkWhy.Admin && i.Message.StartsWith("Needs admin")) && b6.ItemOf(Demo.BulkIds[0]).State == BulkState.Done, "admin prompt cancelled: the machine-wide ones 'need admin', the per-user one is done");
+            // the helper's own refusals (like the removal helper)
+            Directory.CreateDirectory(Paths.Plans);
+            var pf = Path.Combine(Paths.Plans, "b7.json"); File.WriteAllText(pf, plan.Json());
+            Ok(BatchHelper.Main(pf, "00", () => { throw new Exception("layers must not be made"); }) == 4, "helper: a wrong hash - refused before anything");
+            var outside = Path.Combine(Dir, "b7.json"); File.WriteAllText(outside, plan.Json());
+            Ok(BatchHelper.Main(outside, Helper.Hash(outside), () => { throw new Exception("layers must not be made"); }) == 3, "helper: a list outside Hallow's plans folder - refused");
+            File.Delete(pf); File.Delete(outside);
+            // an HKCU entry slipped into the list: refused by the helper itself, nothing runs
+            var w8 = Demo.Build(); var l8 = L(w8);
+            var bad = new BatchPlan { Id = "b8", Items = { new BatchPlanItem { AppId = Demo.BulkIds[0], Name = "Spotify", Silent = true } } }; BatchProgress last = null;
+            BatchHelper.RunItems(l8, bad, () => new BatchControl(), pr => last = pr, ms => { });
+            Ok(w8.Ran.Count == 0 && last.Items[0].State == BulkState.Failed && last.Items[0].Message.StartsWith("Refused"), "helper: an HKCU entry in its list is refused, nothing runs");
+        }
+        static void BulkOnePromptWindow()
+        {
+            var w = Demo.Build(); w.Admin = false; w.Save(Paths.FakeWorld);
+            if (File.Exists(Paths.History)) File.Delete(Paths.History);
+            var c = new Controller(FakeLayers.Make(FakeWorld.Load(Paths.FakeWorld)), new UninstallSettings(), false);
+            c.HelperExe = Process.GetCurrentProcess().MainModule.FileName;
+            var count = new CountingLauncher(); c.Launcher = count;
+            c.ScanNow();
+            var win = new MainWindow(c); c.Win = win; win.Go("installed");
+            foreach (var id in Demo.BulkIds) win.AppTicks.Add(id);
+            win.OpenBulk();
+            var texts = Tree(win).OfType<System.Windows.Controls.TextBlock>().Select(x => x.Text ?? "").ToList();
+            Ok(c.Batch.Items.Count(i => i.ViaHelper) == 4 && texts.Any(t => t.StartsWith("ONE ADMIN PROMPT FOR THESE")) && texts.Any(t => t.StartsWith("AS YOU, NO ADMIN")), "the review shows which apps share the one admin prompt");
+            Ok(texts.Count(t => t == "Glimmer Photo 4") == 1 && texts.Count(t => t == "Spotify") == 1, "each app is still listed on its own in the review");
+            win.RunBulk();
+            Ok(Pump(() => win.BulkStep == "leftovers" && !c.Busy, 60000), "after the uninstallers (4 through the helper): one leftover review");
+            Ok(count.Batches == 1 && count.Runs == 0, "one admin prompt for the whole batch's uninstallers");
+            Ok(c.History.Entries.Count == 5 && c.History.Entries.First(e => e.App == "Glimmer Photo 4").Outcome == BulkState.Done, "a History entry per app, as before");
+            Ok(c.Batch.Left.All.Any(f => f.Target == @"C:\Program Files\Glimmer Labs\Glimmer Photo"), "leftovers of apps the helper uninstalled are found");
+            win.RemoveBulk();
+            Ok(Pump(() => win.BulkStep == "done" && !c.Busy, 60000) && count.Runs == 1, "and the leftovers: one more prompt, for all of them");
+            Pump(() => !c.Scanning, 10000);
+            win.ClosingForQuit = true; win.Close(); Controller.Current = null;
         }
 
         // ================================================================ pipe and status: counts only

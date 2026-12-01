@@ -30,6 +30,7 @@ namespace HallowUninstall
         public InstalledApp App;
         public bool Silent;                  // its quiet uninstall (MSI /qb, QuietUninstallString, Store) - else its own window
         public bool NeedsAdmin;              // Windows will probably show its admin prompt for this one's uninstaller
+        public bool ViaHelper;               // v1.3: runs in the elevated helper with the batch's other machine-wide apps (one prompt for all)
         public List<string> RunningNow = new List<string>();   // its programs that were running when the review was made
         public string State = BulkState.Waiting, Why, Message;
         public int ExitCode;
@@ -70,28 +71,42 @@ namespace HallowUninstall
             return a.Source != "HKCU";
         }
 
-        public static BulkBatch Plan(IEnumerable<InstalledApp> apps, bool preferSilent, Layers l)
+        public static BulkBatch Plan(IEnumerable<InstalledApp> apps, bool preferSilent, Layers l) { return Plan(apps, preferSilent, false, l); }
+        // v1.3 onePrompt: the machine-wide apps that need admin go to the elevated helper together - they run after the ones that run
+        // as you (each group in the order given), so Windows asks for admin once for all of them
+        public static BulkBatch Plan(IEnumerable<InstalledApp> apps, bool preferSilent, bool onePrompt, Layers l)
         {
             var b = new BulkBatch { Id = "bulk-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 4) };
             foreach (var a in apps.Where(CanQueue).GroupBy(x => x.Id).Select(g => g.First()))
             {
                 var it = new BulkItem { App = a, Silent = preferSilent && CanSilent(a), NeedsAdmin = NeedsAdmin(a, l) };
                 if (a.IsStore) it.Silent = true;
+                it.ViaHelper = onePrompt && it.NeedsAdmin && BatchHelper.Eligible(a);
                 try { if (!a.IsStore) it.RunningNow = l.Proc.RunningIn(a.Folders(l.Env)) ?? new List<string>(); } catch { }
                 b.Items.Add(it);
             }
+            if (b.Items.Count(i => i.ViaHelper) < 2) foreach (var it in b.Items) it.ViaHelper = false;   // one machine-wide app: its own prompt is the same one prompt
+            b.Items = b.Items.Where(i => !i.ViaHelper).Concat(b.Items.Where(i => i.ViaHelper)).ToList();
             return b;
         }
+        public static int HelperCount(BulkBatch b) { return b.Items.Count(i => i.ViaHelper); }
+        // an app taken out of the review: one machine-wide app left needs no helper
+        public static void Regroup(BulkBatch b) { if (HelperCount(b) < 2) foreach (var it in b.Items) it.ViaHelper = false; }
         public static void SetSilent(BulkBatch b, bool preferSilent) { foreach (var it in b.Items) it.Silent = it.App.IsStore || (preferSilent && CanSilent(it.App)); }
 
         // runs the uninstallers one after another (call it on a background thread). changed(item) after every change of state;
         // sleep(ms) waits while a full-screen game runs (tests pass one that doesn't really sleep).
-        public static void Run(Layers l, BulkBatch b, Action<BulkItem> changed, Action<int> sleep)
+        public static void Run(Layers l, BulkBatch b, Action<BulkItem> changed, Action<int> sleep) { Run(l, b, changed, sleep, null); }
+        // v1.3 elevated(items): runs the batch's ViaHelper apps through the elevated helper (one prompt). Without it they run here,
+        // each with its own prompt, as before.
+        public static void Run(Layers l, BulkBatch b, Action<BulkItem> changed, Action<int> sleep, Action<List<BulkItem>> elevated)
         {
             Action<BulkItem> tell = it => { if (changed != null) changed(it); };
+            var group = new List<BulkItem>();
             for (int i = 0; i < b.Items.Count; i++)
             {
                 var it = b.Items[i];
+                if (it.ViaHelper && elevated != null) { group.Add(it); continue; }
                 if (b.CancelRest) { Cancel(it); tell(it); continue; }
                 if (it.Skip) { it.State = BulkState.Skipped; it.Message = "Skipped - not started."; tell(it); continue; }
                 // never during a full-screen game: wait until it closes (skip / cancel still work while waiting)
@@ -116,6 +131,24 @@ namespace HallowUninstall
                 Explain(it, err, code, still, running);
                 tell(it);
             }
+            b.Current = -1;
+            if (group.Count == 0) return;
+            // the machine-wide group: no admin prompt while a full-screen game runs - wait for it here, before Windows asks
+            while (FullScreen(l) && !b.CancelRest && group.Any(x => !x.Skip))
+            {
+                foreach (var it in group.Where(x => x.State == BulkState.Waiting && !x.Skip)) { it.State = BulkState.Paused; it.Message = "Waiting - a full-screen game is running. Windows asks for admin when the game closes."; tell(it); }
+                sleep(2000);
+            }
+            foreach (var it in group.Where(x => x.State == BulkState.Paused)) { it.State = BulkState.Waiting; it.Message = null; tell(it); }
+            foreach (var it in group)
+            {
+                if (b.CancelRest) { Cancel(it); tell(it); }
+                else if (it.Skip) { it.State = BulkState.Skipped; it.Message = "Skipped - not started."; tell(it); }
+            }
+            var go = group.Where(x => !x.Finished).ToList();
+            if (go.Count == 0) return;
+            try { elevated(go); }
+            catch (Exception e) { foreach (var it in go.Where(x => !x.Finished)) { it.State = BulkState.Failed; it.Why = BulkWhy.Failed; it.Message = "The admin helper didn't run: " + Crash.NoPaths(e.Message); tell(it); } }
             b.Current = -1;
         }
         static bool FullScreen(Layers l) { try { return l.Proc.FullScreenGame; } catch { return false; } }

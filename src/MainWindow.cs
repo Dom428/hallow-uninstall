@@ -45,6 +45,7 @@ namespace HallowUninstall
         // Orphans
         public readonly HashSet<string> OrphanTicks = new HashSet<string>();
         public bool OrphanAdvanced, OrphanRestore;
+        public bool OrphanSysDrivers;   // v1.3: the "Drivers in Windows' folder" section is open (shown only)
         // the uninstall flow
         public InstalledApp FlowApp; public string FlowState; public ScanResult FlowLeft; public readonly HashSet<string> FlowTicks = new HashSet<string>();
         public bool FlowSilent, FlowRestore, FlowAdvanced; public HistoryEntry FlowResult; public string FlowError; volatile bool stopWaiting;
@@ -62,6 +63,9 @@ namespace HallowUninstall
         public string HistoryNote;
         ScrollViewer listScroll; double keepScroll;
         TextBox searchBox;
+        // v1.3: sizes measured in the background are put into the rows where they are - no rebuild (the search box keeps its focus)
+        readonly Dictionary<string, TextBlock> sizeCells = new Dictionary<string, TextBlock>();
+        ContentControl statusLeft, listHost; TextBlock headerSub, installedSub;
 
         public MainWindow(Controller c)
         {
@@ -162,7 +166,8 @@ namespace HallowUninstall
             DockPanel.SetDock(sp, Dock.Right); dp.Children.Add(sp);
             var left = new StackPanel();
             left.Children.Add(new TextBlock { Text = title, FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
-            if (sub != null) { var s = Wrap(sub, "Muted"); s.Margin = new Thickness(0, 4, 16, 0); left.Children.Add(s); }
+            headerSub = null;
+            if (sub != null) { var s = Wrap(sub, "Muted"); s.Margin = new Thickness(0, 4, 16, 0); left.Children.Add(s); headerSub = s; }
             dp.Children.Add(left);
             return dp;
         }
@@ -175,6 +180,7 @@ namespace HallowUninstall
         static Border ConfChip(Finding f)
         {
             if (f.AntiCheat != null) return Chip("Anti-cheat", "#E05A64", "#E05A64", 0x30);
+            if (f.InfoOnly) return Chip("Shown only", "#8F88A0", "#8F88A0", 0x26);   // v1.3: never offered for removal
             switch (f.Confidence)
             {
                 case Conf.High: return Chip("High confidence", "#6ED28C", "#6ED28C", 0x26);
@@ -204,6 +210,12 @@ namespace HallowUninstall
             var letter = (a.Name ?? "?").Trim(); letter = letter.Length > 0 ? letter.Substring(0, 1).ToUpperInvariant() : "?";
             tile.Child = new TextBlock { Text = letter, FontSize = size * 0.46, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(cc), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             host.Children.Add(tile);
+            // v1.3: a Store app's logo from its manifest (--snap: the made-up PC's drawn logos)
+            if (C.SnapMode && a.LogoPath != null)
+            {
+                var logo = Demo.Logo(a.LogoPath);
+                if (logo != null) { host.Children.Clear(); host.Children.Add(new Image { Source = logo, Width = size, Height = size, Stretch = Stretch.Uniform }); }
+            }
             if (!C.SnapMode && !C.L.IsFake)
                 AppIcons.Get(a, img => { if (img == null) return; host.Children.Clear(); host.Children.Add(new Image { Source = img, Width = size, Height = size, Stretch = Stretch.Uniform }); });
             return host;
@@ -275,15 +287,26 @@ namespace HallowUninstall
             var dp = new DockPanel { LastChildFill = true };
             var counts = Muted(Fmt.Count(C.Apps.Count(a => !a.IsSystemPackage), "app") + "  ·  " + Fmt.Count(C.Orphans.Items.Count, "orphan") + "  ·  v" + Program.Version);
             DockPanel.SetDock(counts, Dock.Right); dp.Children.Add(counts);
+            statusLeft = new ContentControl { Content = StatusLeft(), Focusable = false, VerticalAlignment = VerticalAlignment.Center };
+            dp.Children.Add(statusLeft);
+            return new Border { Child = dp, Background = Ui.Res("Panel"), Height = 30, Padding = new Thickness(20, 0, 20, 0) };
+        }
+        UIElement StatusLeft()
+        {
             var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (C.Busy || C.Scanning)
             {
                 var ic = Ic(C.Busy ? "hourglass-half" : "spinner", 11, Accent.Brush); ic.Margin = new Thickness(0, 0, 8, 0); left.Children.Add(ic);
                 left.Children.Add(Muted(C.Busy ? "Working - an uninstall or removal is running" : "Scanning..."));
             }
+            else if (C.MeasuringSizes)
+            {
+                // v1.3: the background size walk (low priority; stops for a rescan or an uninstall)
+                var ic = Ic("hard-drive", 11, Ui.Res("Muted")); ic.Margin = new Thickness(0, 0, 8, 0); left.Children.Add(ic);
+                left.Children.Add(Muted("Measuring folder sizes in the background  ·  " + C.SizesLeft + " left"));
+            }
             else if (C.LastScan.HasValue) left.Children.Add(Muted("Scanned " + C.LastScan.Value.ToString("HH:mm", CultureInfo.InvariantCulture) + "  ·  F5 rescans"));
-            dp.Children.Add(left);
-            return new Border { Child = dp, Background = Ui.Res("Panel"), Height = 30, Padding = new Thickness(20, 0, 20, 0) };
+            return left;
         }
         static void AutomationName(UIElement e, string name) { System.Windows.Automation.AutomationProperties.SetName(e, name); }
 
@@ -340,12 +363,41 @@ namespace HallowUninstall
             dp.Children.Add(left);
             return new Border { Child = dp, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10) };
         }
+        string InstalledSubText()
+        {
+            var all = C.Apps.Where(a => !a.IsSystemPackage).ToList();
+            var total = all.Where(a => a.SizeBytes > 0).Sum(a => a.SizeBytes);
+            if (C.Scanning && all.Count == 0) return "Looking at what's installed...";
+            return Fmt.Count(all.Count(a => !a.IsStore), "desktop app") + " and " + Fmt.Count(all.Count(a => a.IsStore), "Store app") + " - " + Fmt.Size(total) + " where the size is known";
+        }
+        // v1.3: where a size came from (Windows' own figure, or Hallow's walk of the folder)
+        static string SizeTip(InstalledApp a)
+        {
+            if (a.SizeBytes <= 0) return a.IsStore || a.SizeMeasured ? "Size not measured yet" : "Windows doesn't know its size, and there's no folder to measure";
+            if (a.IsStore) return "The app " + Fmt.Size(Math.Max(0, a.SizeBytes - Math.Max(0, a.DataBytes))) + (a.DataBytes >= 0 ? " + its own data " + Fmt.Size(a.DataBytes) : "") + " - measured by Hallow";
+            return a.SizeMeasured ? "Measured by Hallow from its folder (Windows didn't say)" : "As Windows says";
+        }
+        // v1.3: a size measured in the background - into its row, the header and the status bar, without a rebuild
+        public void SizesChanged(InstalledApp a)
+        {
+            TextBlock t;
+            if (a != null && sizeCells.TryGetValue(a.Id, out t)) { t.Text = Fmt.Size(a.SizeBytes); t.ToolTip = SizeTip(a); }
+            if (statusLeft != null) statusLeft.Content = StatusLeft();
+        }
+        public void SizesDone()
+        {
+            if (statusLeft != null) statusLeft.Content = StatusLeft();
+            if (Page != "installed") return;
+            if (installedSub != null) installedSub.Text = InstalledSubText();
+            if (listHost != null && (Filter == "big" || Sort == "size")) { var k = listScroll == null ? 0 : listScroll.VerticalOffset; listHost.Content = AppList(); if (k > 0) listScroll.ScrollToVerticalOffset(k); }
+            else foreach (var a in C.Apps) SizesChanged(a);
+        }
         UIElement InstalledBody()
         {
             var outer = new DockPanel { Margin = new Thickness(24, 20, 24, 0) };
             var all = C.Apps.Where(a => !a.IsSystemPackage).ToList();
-            var total = all.Where(a => a.SizeBytes > 0).Sum(a => a.SizeBytes);
-            var head = Header("Installed apps", C.Scanning && all.Count == 0 ? "Looking at what's installed..." : Fmt.Count(all.Count(a => !a.IsStore), "desktop app") + " and " + Fmt.Count(all.Count(a => a.IsStore), "Store app") + " - " + Fmt.Size(total) + " where the size is known");
+            var head = Header("Installed apps", InstalledSubText());
+            installedSub = headerSub;
             DockPanel.SetDock(head, Dock.Top); outer.Children.Add(head);
             // search, sort, publisher
             var bar = new Grid { Margin = new Thickness(0, 0, 0, 10) };
@@ -358,7 +410,7 @@ namespace HallowUninstall
             var hint = Muted("Search apps or publishers  (Ctrl+F)"); hint.Margin = new Thickness(36, 0, 0, 0); hint.IsHitTestVisible = false; hint.Visibility = Search.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             var mg = Ic("magnifying-glass", 13, Ui.Res("Muted")); mg.HorizontalAlignment = HorizontalAlignment.Left; mg.Margin = new Thickness(12, 0, 0, 0); mg.IsHitTestVisible = false;
             sg.Children.Add(searchBox); sg.Children.Add(hint); sg.Children.Add(mg);
-            var listHost = new ContentControl();
+            var listHost = new ContentControl(); this.listHost = listHost;
             searchBox.TextChanged += (s, e) => { Search = searchBox.Text; hint.Visibility = Search.Length == 0 ? Visibility.Visible : Visibility.Collapsed; listHost.Content = AppList(); };
             bar.Children.Add(sg);
             var sort = new ComboBox { Style = Ui.St("Combo"), Margin = new Thickness(10, 0, 0, 0), Height = 34 };
@@ -409,7 +461,7 @@ namespace HallowUninstall
         UIElement AppList()
         {
             var list = Visible();
-            rowSync.Clear(); appRows.Clear();
+            rowSync.Clear(); appRows.Clear(); sizeCells.Clear();
             var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
             if (list.Count == 0) sp.Children.Add(Ui.Card(Wrap(C.Scanning ? "Looking at what's installed..." : "Nothing matches.", "Muted")));
             foreach (var a in list) sp.Children.Add(AppRow(a));
@@ -430,11 +482,12 @@ namespace HallowUninstall
             if (a.IsStore) { var ch = Chip("Store", "#8F88A0", "#8F88A0", 0x22); ch.Margin = new Thickness(8, 0, 0, 0); nt.Children.Add(ch); }
             if (a.IsMsi) { var ch = Chip("MSI", "#8F88A0", "#8F88A0", 0x22); ch.Margin = new Thickness(8, 0, 0, 0); nt.Children.Add(ch); }
             name.Children.Add(nt);
-            var second = Muted(string.Join("  ·  ", new[] { a.Publisher, a.Version == null ? null : "v" + a.Version }.Where(x => !string.IsNullOrEmpty(x)))); second.FontSize = 11.5; second.Margin = new Thickness(0, 2, 0, 0);
+            var second = Muted(string.Join("  ·  ", new[] { a.Publisher, a.Version == null ? null : "v" + a.Version, a.IsStore && a.DataBytes > 0 ? "its data " + Fmt.Size(a.DataBytes) : null }.Where(x => !string.IsNullOrEmpty(x)))); second.FontSize = 11.5; second.Margin = new Thickness(0, 2, 0, 0);
             name.Children.Add(second);
             Grid.SetColumn(name, 2); g.Children.Add(name);
-            Action<string, int, string> cell = (txt, col, brush) => { var t = T(txt, 12, brush, FontWeights.Normal); t.HorizontalAlignment = HorizontalAlignment.Right; Grid.SetColumn(t, col); g.Children.Add(t); };
-            cell(Fmt.Size(a.SizeBytes), 3, "Text"); cell(Fmt.Date(a.Installed), 4, "Muted"); cell(Fmt.Ago(a.LastUsed), 5, "Muted");
+            Func<string, int, string, TextBlock> cell = (txt, col, brush) => { var t = T(txt, 12, brush, FontWeights.Normal); t.HorizontalAlignment = HorizontalAlignment.Right; Grid.SetColumn(t, col); g.Children.Add(t); return t; };
+            var sizeT = cell(Fmt.Size(a.SizeBytes), 3, "Text"); sizeT.ToolTip = SizeTip(a); sizeCells[a.Id] = sizeT;
+            cell(Fmt.Date(a.Installed), 4, "Muted"); cell(Fmt.Ago(a.LastUsed), 5, "Muted");
             // the row's action: a quiet button that shows when the mouse (or the keyboard) is on the row
             var forced = a.NoUninstaller && !a.IsStore && !a.IsSystemPackage;   // v1.2: no uninstaller at all - offer its leftovers instead
             var b = forced ? Ui.Ghost("Leftovers", null, () => StartForced(a)) : Ui.Ghost("Uninstall", null, () => StartFlow(a));
@@ -483,10 +536,14 @@ namespace HallowUninstall
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var cb = new CheckBox { Style = Ui.St("Tick"), IsChecked = ticks.Contains(f.Id), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0), IsEnabled = !C.Busy };
-            AutomationName(cb, "Remove " + f.Title);
-            cb.Click += (s, e) => { if (cb.IsChecked == true) ticks.Add(f.Id); else ticks.Remove(f.Id); if (changed != null) changed(); };
-            g.Children.Add(cb);
+            // v1.3: drivers in Windows' folder are shown only - no tick box at all
+            if (!f.InfoOnly && ticks != null)
+            {
+                var cb = new CheckBox { Style = Ui.St("Tick"), IsChecked = ticks.Contains(f.Id), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0), IsEnabled = !C.Busy };
+                AutomationName(cb, "Remove " + f.Title);
+                cb.Click += (s, e) => { if (cb.IsChecked == true) ticks.Add(f.Id); else ticks.Remove(f.Id); if (changed != null) changed(); };
+                g.Children.Add(cb);
+            }
             var ic = Ic(KindIcon(f.Kind), 14, f.AntiCheat != null ? Pal.B("#E05A64") : Ui.Res("Muted")); ic.VerticalAlignment = VerticalAlignment.Top; ic.Margin = new Thickness(0, 4, 0, 0); Grid.SetColumn(ic, 1); g.Children.Add(ic);
             var txt = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
             var line1 = new StackPanel { Orientation = Orientation.Horizontal };
@@ -580,8 +637,31 @@ namespace HallowUninstall
             if (r.Items.Count == 0) sp.Children.Add(Ui.Card(Wrap(C.Scanning ? "Looking..." : "Nothing found - Windows hasn't lost track of anything.", "Muted")));
             AddGroups(sp, r.Items, OrphanTicks, Rebuild);
             sp.Children.Add(AdvancedSection(r, OrphanTicks, OrphanAdvanced, v => { OrphanAdvanced = v; Rebuild(); }, Rebuild));
+            sp.Children.Add(SystemDriversSection(r));
             dock.Children.Add(Scroller(sp));
             return dock;
+        }
+        // v1.3: drivers in System32\drivers whose maker has no app here - explained, never offered (no tick boxes, not in Remove)
+        UIElement SystemDriversSection(ScanResult r)
+        {
+            var sp = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var list = r.SystemDrivers ?? new List<Finding>();
+            if (list.Count == 0) return sp;
+            var head = new DockPanel();
+            var b = Ui.Ghost(OrphanSysDrivers ? "Hide details" : "Show details", null, () => { OrphanSysDrivers = !OrphanSysDrivers; Rebuild(); });
+            DockPanel.SetDock(b, Dock.Right); head.Children.Add(b);
+            var hl = new StackPanel();
+            var t = new StackPanel { Orientation = Orientation.Horizontal };
+            t.Children.Add(Ic("microchip", 14, Ui.Res("Muted"))); t.Children.Add(T("  Drivers in Windows' driver folder  ·  " + list.Count, 13, "Text", FontWeights.SemiBold));
+            hl.Children.Add(t);
+            var ac = list.Count(f => f.AntiCheat != null);
+            var expl = "Kernel drivers in System32\\drivers whose maker has no app installed here and no device is using right now. Often harmless - a driver for something you plug in now and then, or one a removed app left behind. Shown for your information only: Hallow never removes drivers from Windows' folder. To get rid of one, uninstall its app or the device (Device Manager), or ask its maker.";
+            if (ac > 0) expl += " " + ac + (ac == 1 ? " of them is" : " of them are") + " anti-cheat: games need " + (ac == 1 ? "it" : "them") + " to start - leave " + (ac == 1 ? "it" : "them") + " alone.";
+            var w = Wrap(expl, "Muted"); w.FontSize = 11.5; w.Margin = new Thickness(0, 3, 12, 0); hl.Children.Add(w);
+            head.Children.Add(hl);
+            sp.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
+            if (OrphanSysDrivers) { var none = new HashSet<string>(); foreach (var f in list) sp.Children.Add(FindingRow(f, none, null)); }
+            return sp;
         }
         public void RemoveOrphans()
         {
@@ -759,7 +839,7 @@ namespace HallowUninstall
         {
             if (C.Busy) return;
             var apps = TickedApps(); if (apps.Count == 0) return;
-            C.Batch = Bulk.Plan(apps, BulkSilent, C.L);
+            C.Batch = Bulk.Plan(apps, BulkSilent, C.S.BulkOnePrompt, C.L);   // v1.3: machine-wide apps under one admin prompt (Settings)
             BulkStep = "review"; BulkTicks.Clear(); BulkAdvanced = false;
             Go("bulk");
         }
@@ -824,17 +904,41 @@ namespace HallowUninstall
             DockPanel.SetDock(barB, Dock.Bottom); dock.Children.Add(barB);
 
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-            int quiet = b.Items.Count(i => i.Silent), admin = b.Items.Count(i => i.NeedsAdmin);
+            int quiet = b.Items.Count(i => i.Silent), admin = b.Items.Count(i => i.NeedsAdmin), helper = Bulk.HelperCount(b);
             var size = b.TotalSize;
-            var sub = (size > 0 ? Fmt.Size(size) + " in all  ·  " : "") + quiet + " quiet, " + (b.Items.Count - quiet) + " open their own uninstaller" + (admin > 0 ? "  ·  Windows may ask for admin for " + admin : "  ·  no admin needed");
+            var sub = (size > 0 ? Fmt.Size(size) + " in all  ·  " : "") + quiet + " quiet, " + (b.Items.Count - quiet) + " open their own uninstaller" +
+                (helper > 0 ? "  ·  one admin prompt for " + Fmt.Count(helper, "machine-wide app") : admin > 0 ? "  ·  Windows may ask for admin for " + admin : "  ·  no admin needed");
             sp.Children.Add(Header("Uninstall " + Fmt.Count(b.Items.Count, "app"), sub));
             var how = new StackPanel();
             how.Children.Add(Ui.Label("How it runs"));
             how.Children.Add(Wrap("One at a time, in this order: each app's own uninstaller - quietly where it has a quiet uninstall, its own window otherwise. An uninstaller never starts while a full-screen game is running; Hallow waits for the game to close. Skip an app or cancel the rest at any time - it takes effect between apps, never in the middle of one.", "Text"));
             var then = Wrap("Then one leftover review for all of them: only high-confidence leftovers are ticked, anti-cheat never. Removing them asks for admin once, for the whole batch.", "Muted"); then.Margin = new Thickness(0, 8, 0, 0); how.Children.Add(then);
             sp.Children.Add(Ui.Card(how));
-            var lab = Ui.Label("Apps  ·  " + b.Items.Count); lab.Margin = new Thickness(12, 4, 0, 6); sp.Children.Add(lab);
-            foreach (var it in b.Items.ToList())
+            // v1.3: with one admin prompt the batch runs in two groups - as you first, then the machine-wide apps through the helper
+            var groups = helper > 0 ? new[] { b.Items.Where(i => !i.ViaHelper).ToList(), b.Items.Where(i => i.ViaHelper).ToList() } : new[] { b.Items.ToList() };
+            for (int gi = 0; gi < groups.Length; gi++)
+            {
+                if (groups[gi].Count == 0) continue;
+                var label = helper == 0 ? "Apps  ·  " + b.Items.Count : gi == 0 ? "As you, no admin  ·  " + groups[gi].Count : "One admin prompt for these  ·  " + groups[gi].Count;
+                var lab = Ui.Label(label); lab.Margin = new Thickness(12, gi == 0 ? 4 : 14, 0, gi == 1 ? 2 : 6); sp.Children.Add(lab);
+                if (helper > 0 && gi == 1)
+                {
+                    var ex = Ui.Small("Windows asks for admin once. Hallow's helper then runs exactly these apps' own uninstallers, one after another - read again from Windows' list of apps, nothing else.");
+                    ex.Margin = new Thickness(12, 0, 12, 6); sp.Children.Add(ex);
+                }
+                foreach (var it in groups[gi]) sp.Children.Add(BulkReviewRow(b, it));
+            }
+            var notes = new List<string>();
+            var run = b.Items.Where(i => i.RunningNow.Count > 0).ToList();
+            if (run.Count > 0) notes.Add(string.Join(", ", run.Select(i => i.App.Name)) + (run.Count == 1 ? " is" : " are") + " running - close " + (run.Count == 1 ? "it" : "them") + " first, or the uninstaller may fail.");
+            if (helper > 0) notes.Add("The leftover review afterwards asks for admin once more, for all of the leftovers - only when you press Remove.");
+            else if (admin > 0) notes.Add("Each uninstaller is the app's own program, so Windows shows its own admin prompt for the " + Fmt.Count(admin, "machine-wide app") + " (unless Hallow runs as admin" + (C.S.BulkOnePrompt ? "" : ", or \"one admin prompt\" is on in Settings") + "). The leftover removal afterwards asks once for all of them.");
+            foreach (var n in notes) { var t = Ui.Small(n); t.Margin = new Thickness(12, 8, 12, 0); sp.Children.Add(t); }
+            dock.Children.Add(Scroller(sp));
+            return dock;
+        }
+        UIElement BulkReviewRow(BulkBatch b, BulkItem it)
+        {
             {
                 var item = it;
                 var g = new Grid();
@@ -851,20 +955,14 @@ namespace HallowUninstall
                 if (item.RunningNow.Count > 0) chips.Children.Add(Badge("Running", "#FFB060", "Close " + string.Join(", ", item.RunningNow.Take(3)) + " first, or its uninstaller may fail"));
                 chips.Children.Add(item.Silent ? Badge("Quiet", "#6ED28C", item.App.IsStore ? "A Store app: removed for your account, no questions" : "Uses its quiet uninstall - no questions") :
                     Badge("Its own window", "#8F88A0", Bulk.CanSilent(item.App) ? "Quiet uninstalls are switched off below" : "It has no quiet uninstall - answer its questions as usual"));
-                if (item.NeedsAdmin) chips.Children.Add(Badge("Admin", "#8F88A0", "Installed for everyone: Windows shows its admin prompt for this uninstaller"));
+                if (item.ViaHelper) chips.Children.Add(Badge("Admin", "#8F88A0", "Installed for everyone: runs in Hallow's helper, under the batch's one admin prompt"));
+                else if (item.NeedsAdmin) chips.Children.Add(Badge("Admin", "#8F88A0", "Installed for everyone: Windows shows its admin prompt for this uninstaller"));
                 Grid.SetColumn(chips, 2); g.Children.Add(chips);
-                var drop = Ui.IconBtn("x", "Take " + item.App.Name + " out of the batch", () => { b.Items.Remove(item); AppTicks.Remove(item.App.Id); if (b.Items.Count == 0) { C.Batch = null; Go("installed"); } else Rebuild(); });
+                var drop = Ui.IconBtn("x", "Take " + item.App.Name + " out of the batch", () => { b.Items.Remove(item); AppTicks.Remove(item.App.Id); Bulk.Regroup(b); if (b.Items.Count == 0) { C.Batch = null; Go("installed"); } else Rebuild(); });
                 drop.HorizontalAlignment = HorizontalAlignment.Right; drop.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(drop, 3); g.Children.Add(drop);
                 var row = HoverRow(g, "bulk|" + item.App.Id, () => Brushes.Transparent, drop); row.Padding = new Thickness(12, 8, 6, 8); row.Margin = new Thickness(0, 0, 0, 2);
-                sp.Children.Add(row);
+                return row;
             }
-            var notes = new List<string>();
-            var run = b.Items.Where(i => i.RunningNow.Count > 0).ToList();
-            if (run.Count > 0) notes.Add(string.Join(", ", run.Select(i => i.App.Name)) + (run.Count == 1 ? " is" : " are") + " running - close " + (run.Count == 1 ? "it" : "them") + " first, or the uninstaller may fail.");
-            if (admin > 0) notes.Add("Each uninstaller is the app's own program, so Windows shows its own admin prompt for the " + Fmt.Count(admin, "machine-wide app") + " (unless Hallow runs as admin). The leftover removal afterwards asks once for all of them.");
-            foreach (var n in notes) { var t = Ui.Small(n); t.Margin = new Thickness(12, 8, 12, 0); sp.Children.Add(t); }
-            dock.Children.Add(Scroller(sp));
-            return dock;
         }
         static string StateIcon(BulkItem it)
         {
@@ -1103,6 +1201,8 @@ namespace HallowUninstall
             beh.Children.Add(Ui.Label("UNINSTALLING"));
             beh.Children.Add(Ui.Switch("Tick \"Silent\" by default (only for apps that have a quiet uninstall)", C.S.SilentByDefault, v => { C.S.SilentByDefault = v; C.S.Save(); }));
             beh.Children.Add(Ui.Switch("Bulk uninstall: use each app's quiet uninstall where it has one", C.S.BulkPreferSilent, v => { C.S.BulkPreferSilent = v; C.S.Save(); BulkSilent = v; }));
+            beh.Children.Add(Ui.Switch("Bulk uninstall: one admin prompt for all machine-wide apps (Hallow's helper runs their own uninstallers)", C.S.BulkOnePrompt, v => { C.S.BulkOnePrompt = v; C.S.Save(); }));
+            beh.Children.Add(Ui.Switch("Measure the folders of apps that don't say their size (in the background, low priority)", C.S.MeasureSizes, v => { C.S.MeasureSizes = v; C.S.Save(); if (v) C.StartSizes(); else C.StopSizes(); }));
             beh.Children.Add(Ui.Switch("Offer a restore point before removing (ticked by default)", C.S.RestorePointByDefault, v => { C.S.RestorePointByDefault = v; C.S.Save(); OrphanRestore = FlowRestore = BulkRestore = v; }));
             beh.Children.Add(Ui.Small("Registry backups are kept in " + (C.SnapMode ? @"%LOCALAPPDATA%\HallowUninstall\backups" : Paths.Backups) + ". Files and folders always go to the Recycle Bin."));
             sp.Children.Add(Ui.Card(beh));
@@ -1175,7 +1275,7 @@ namespace HallowUninstall
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
         public static void Get(InstalledApp a, Action<ImageSource> done)
         {
-            var src = a.DisplayIcon; if (string.IsNullOrWhiteSpace(src)) { done(null); return; }
+            var src = a.LogoPath ?? a.DisplayIcon; if (string.IsNullOrWhiteSpace(src)) { done(null); return; }   // v1.3: a Store app's manifest logo
             ImageSource img; lock (cache) if (cache.TryGetValue(src, out img)) { done(img); return; }
             var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
@@ -1190,6 +1290,10 @@ namespace HallowUninstall
                     {
                         var large = new IntPtr[1];
                         if (s.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) { var d = new IconBitmapDecoder(new Uri(s), BitmapCreateOptions.None, BitmapCacheOption.OnLoad); r = d.Frames.OrderByDescending(f => f.PixelWidth).First(); }
+                        else if (s.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var bi = new BitmapImage(); bi.BeginInit(); bi.UriSource = new Uri(s); bi.DecodePixelWidth = 64; bi.CacheOption = BitmapCacheOption.OnLoad; bi.CreateOptions = BitmapCreateOptions.IgnoreColorProfile; bi.EndInit(); r = bi;
+                        }
                         else if (ExtractIconEx(s, idx, large, null, 1) > 0 && large[0] != IntPtr.Zero)
                         {
                             try { r = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(large[0], Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); } finally { DestroyIcon(large[0]); }

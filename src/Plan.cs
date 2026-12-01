@@ -250,27 +250,32 @@ namespace HallowUninstall
         }
     }
 
-    public interface IHelperLauncher { int Run(string exe, string planFile, string sha); }
+    // Run: the removal helper (--helper); RunBatch (v1.3): a bulk uninstall's machine-wide uninstallers (--helper-batch, BulkHelper.cs)
+    public interface IHelperLauncher { int Run(string exe, string planFile, string sha); int RunBatch(string exe, string planFile, string sha); }
     // the real one: "runas" = Windows' admin prompt. Never used in test mode or --snap.
     public class ElevatedLauncher : IHelperLauncher
     {
-        public int Run(string exe, string planFile, string sha)
+        public int Run(string exe, string planFile, string sha) { return Go(exe, "--helper", planFile, sha); }
+        public int RunBatch(string exe, string planFile, string sha) { return Go(exe, "--helper-batch", planFile, sha); }
+        static int Go(string exe, string verb, string planFile, string sha)
         {
             if (Paths.TestMode || Snap.On) throw new InvalidOperationException("no admin prompt in test mode");
-            var p = Process.Start(new ProcessStartInfo(exe, "--helper \"" + planFile + "\" " + sha) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+            var p = Process.Start(new ProcessStartInfo(exe, verb + " \"" + planFile + "\" " + sha) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
             p.WaitForExit(); return p.ExitCode;
         }
     }
     // test mode: the same exe and protocol, started WITHOUT runas, on the fake world
     public class TestLauncher : IHelperLauncher
     {
-        public int Run(string exe, string planFile, string sha)
+        public int Run(string exe, string planFile, string sha) { return Go(exe, "--helper", planFile, sha); }
+        public int RunBatch(string exe, string planFile, string sha) { return Go(exe, "--helper-batch", planFile, sha); }
+        static int Go(string exe, string verb, string planFile, string sha)
         {
             if (!Paths.TestMode) throw new InvalidOperationException("test launcher outside test mode");
-            var psi = new ProcessStartInfo(exe, "--helper \"" + planFile + "\" " + sha) { UseShellExecute = false, CreateNoWindow = true };
+            var psi = new ProcessStartInfo(exe, verb + " \"" + planFile + "\" " + sha) { UseShellExecute = false, CreateNoWindow = true };
             psi.EnvironmentVariables["HALLOW_UNINSTALL_TESTDIR"] = Paths.TestDir;
             var p = Process.Start(psi);
-            if (!p.WaitForExit(60000)) { try { p.Kill(); } catch { } return -2; }
+            if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } return -2; }
             return p.ExitCode;
         }
     }
@@ -316,7 +321,7 @@ namespace HallowUninstall
             Executor.Run(plan.UserSteps, plan, l, progress);
             return problem;
         }
-        static void Rebind(Layers l, FakeWorld w)
+        public static void Rebind(Layers l, FakeWorld w)
         {
             var n = FakeLayers.Make(w); l.Reg = n.Reg; l.Fs = n.Fs; l.Svc = n.Svc; l.Tasks = n.Tasks; l.Pkgs = n.Pkgs; l.Proc = n.Proc;
         }
