@@ -78,7 +78,7 @@ namespace HallowUninstall
             {
                 if (ClosingForQuit) return;
                 if (C.Busy && !AskDialog.Confirm(this, "An uninstall or removal is still running", "Close anyway? What already ran stays done; nothing is left half-way in the registry - each key is backed up before it goes.", "Close anyway", true)) { e.Cancel = true; return; }
-                e.Cancel = true; C.Quit();
+                e.Cancel = true; Dispatcher.BeginInvoke(new Action(C.Quit));   // 1.3.1: after Closing is over - Quit closes this window itself, which WPF refuses while it is closing (the crash on quit)
             };
             KeyDown += (s, e) => { if (e.Key == Key.F5) C.Rescan(); if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control && searchBox != null) { Go("installed"); searchBox.Focus(); } };
             PreviewKeyDown += (s, e) => { if (ListKey(e.Key, Keyboard.FocusedElement)) e.Handled = true; };

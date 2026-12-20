@@ -16,7 +16,7 @@ using System.Windows.Threading;
 
 namespace HallowUninstall.Tests
 {
-    public static class Run
+    public static partial class Run
     {
         static int pass, fail;
         static void Ok(bool c, string name) { if (c) { pass++; Console.WriteLine("ok   " + name); } else { fail++; Console.WriteLine("FAIL " + name); } }
@@ -61,6 +61,7 @@ namespace HallowUninstall.Tests
                 BulkOnePrompt();
                 BulkOnePromptWindow();
                 PipeAndStatus();
+                CloseQuits();   // tests\QuitTests.cs (1.3.1: closing the window no longer crashes) - last: quitting stops the app's pipe
             }
             catch (Exception e) { fail++; Console.WriteLine("FAIL exception: " + e); }
             Family.Stopping = true;

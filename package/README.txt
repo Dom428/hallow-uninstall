@@ -1,4 +1,7 @@
-HALLOW UNINSTALL 1.3 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.3.1 - removes apps completely, leftovers included
+
+WHAT'S NEW IN 1.3.1
+- Fixed: closing the window could make the app crash and leave a crash report instead of quitting.
 
 NEW IN 1.3
 - SIZES FOR EVERY APP: apps that don't tell Windows their size get their folder measured in the background (low priority, never
