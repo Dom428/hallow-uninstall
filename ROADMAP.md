@@ -43,7 +43,7 @@
 ## Later / ideas
 - Install tracing (snapshot before / after an installer) for exact leftovers - opt-in, as it needs to watch the whole disk and registry.
 - Browser extensions and shell extensions (context-menu handlers) left behind.
-- A Hallow Hub card: orphan drivers count with "Open Orphans".
+- ~~A Hallow Hub card~~ - done (Hub has an Uninstall card).
 - Ask Hallow Shield whether an orphan driver is known-bad (if Shield grows a driver list).
 - Drivers in `System32\drivers`: also judge catalog-signed ones (the catalog's signer), and say which device a driver was for.
 
