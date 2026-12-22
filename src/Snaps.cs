@@ -109,6 +109,34 @@ namespace HallowUninstall
                     w.HistoryOpen.Add("a"); w.HistoryNote = "Removed 4, 1 couldn't be removed. Files are in the Recycle Bin. Registry backup saved. Restart Windows to finish removing drivers / services.";
                     w.Go("history");
                     Snap.Save(w, Path.Combine(dir, "history-" + tag + ".png"), wide, h); Done(w);
+                    // v1.4 the startup manager: two switches moved (one for all users: one admin prompt), then everything incl. Protected
+                    MakeStartup(out c, out w);
+                    var disc = c.StartupItems.First(x => x.Name == "Discord"); var steamE = c.StartupItems.First(x => x.Name == "Steam");
+                    w.StartupWant[disc.Id] = false; w.StartupWant[steamE.Id] = false; w.Go("startup");
+                    Snap.Save(w, Path.Combine(dir, "startup-" + tag + ".png"), wide, h);
+                    w.StartupWant.Clear(); w.StartupProtectedOpen = true; w.StartupNote = StartupList.Summary(0, 2); w.Go("startup");
+                    Snap.Save(w, Path.Combine(dir, "startup-full-" + tag + ".png"), wide, 0); Done(w);
+                    // v1.4 History with Restore files, and its confirmation; the removal report (dialog + the text itself)
+                    {
+                        var world = Demo.Build(); var hb = Demo.SampleHistory("b", "Glimmer Photo 4", Demo.Today.AddDays(-2), false, false); var ha = Demo.SampleHistory("a", "Orphans", Demo.Today.AddMinutes(-20), false, true);
+                        Demo.Binned(world, hb); world.AddDir(@"C:\Users\you\AppData\Roaming\Glimmer Photo");   // the app made its settings folder again: that one stays in the bin
+                        c = new Controller(FakeLayers.Make(world), new UninstallSettings(), true); c.ScanNow(); c.LastScan = Demo.Today;
+                        w = new MainWindow(c); c.Win = w;
+                        c.History.Entries.Add(ha); c.History.Entries.Add(hb); w.HistoryOpen.Add("b"); w.Go("history");
+                        Snap.Save(w, Path.Combine(dir, "history-restore-" + tag + ".png"), wide, h);
+                        if (wide == 1200)
+                        {
+                            var picks = c.BinPicks(hb);
+                            var d = new AskDialog(null, BinRestore.Title(picks), BinRestore.Text(picks), "Put back", false);
+                            Snap.Save(d, Path.Combine(dir, "confirm-restore-files-" + look + ".png"), 480, 0); d.Close();
+                            var text = c.ReportText(c.History.Entries);
+                            var rd = new ReportDialog(null, text);
+                            Snap.Save(rd, Path.Combine(dir, "report-" + look + "-820.png"), 820, 620);
+                            Snap.Save(rd, Path.Combine(dir, "report-" + look + "-560.png"), 560, 480); rd.Close();
+                            if (!light) File.WriteAllText(Path.Combine(dir, "report.txt"), text, new System.Text.UTF8Encoding(false));
+                        }
+                        Done(w);
+                    }
                     // Settings
                     Make(out c, out w); w.Go("settings");
                     Snap.Save(w, Path.Combine(dir, "settings-" + tag + ".png"), wide, h); Done(w);
@@ -125,6 +153,14 @@ namespace HallowUninstall
         static void MakeBulk(out Controller c, out MainWindow w)
         {
             var world = Demo.Build(); world.Admin = false; world.Running.Add(Demo.EpicExe);
+            c = new Controller(FakeLayers.Make(world), new UninstallSettings(), true);
+            c.ScanNow(); c.LastScan = Demo.Today;
+            w = new MainWindow(c); c.Win = w;
+        }
+        // v1.4: the made-up PC with its startup entries (Demo.AddStartup)
+        static void MakeStartup(out Controller c, out MainWindow w)
+        {
+            var world = Demo.Build(); Demo.AddStartup(world);
             c = new Controller(FakeLayers.Make(world), new UninstallSettings(), true);
             c.ScanNow(); c.LastScan = Demo.Today;
             w = new MainWindow(c); c.Win = w;

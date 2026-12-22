@@ -36,7 +36,7 @@ namespace HallowUninstall
         public static string Count(int n, string one) { return n + " " + (n == 1 ? one : one + "s"); }
     }
 
-    public class MainWindow : Window
+    public partial class MainWindow : Window   // v1.4: the startup manager, the removal report and Restore files are in StartupPage.cs
     {
         readonly Controller C; public bool ClosingForQuit;
         public string Page = "installed";
@@ -133,6 +133,7 @@ namespace HallowUninstall
             switch (Page)
             {
                 case "orphans": body = OrphansPage(); break;
+                case "startup": body = StartupPage(); break;   // v1.4
                 case "history": body = HistoryPage(); break;
                 case "settings": body = SettingsPage(); break;
                 case "uninstall": body = FlowPage(); break;
@@ -236,6 +237,7 @@ namespace HallowUninstall
             var tabs = new StackPanel { Orientation = Orientation.Horizontal };
             tabs.Children.Add(Tab("installed", "Installed", C.Apps.Count(a => !a.IsSystemPackage)));
             tabs.Children.Add(Tab("orphans", "Orphans", C.Orphans.Items.Count));
+            tabs.Children.Add(Tab("startup", "Startup", C.StartupItems.Count));   // v1.4
             tabs.Children.Add(Tab("history", "History", C.History.Entries.Count));
             if (FlowApp != null) tabs.Children.Add(Tab("uninstall", "Uninstalling", -1));
             if (C.Batch != null) tabs.Children.Add(Tab("bulk", "Bulk", C.Batch.Items.Count));
@@ -275,6 +277,7 @@ namespace HallowUninstall
             m.Items.Add(mi("Open Recycle Bin", "trash-can-arrow-up", () => C.OpenRecycleBin()));
             m.Items.Add(mi("Open backups folder", "folder-open", () => C.OpenFolder(Paths.Backups)));
             m.Items.Add(mi("Export the app list (CSV)...", "floppy-disk", ExportList));
+            m.Items.Add(mi("Removal report (to share when asking for help)...", "list-check", () => ShowReport(C.History.Entries)));   // v1.4
             m.Items.Add(new Separator());
             m.Items.Add(C.HasUpdate ? mi("Update now", "download", () => C.InstallUpdate(this)) : mi("Check for updates", "arrows-rotate", () => { C.CheckForUpdate(true); Go("settings"); }));
             m.Items.Add(mi("Crash reports", "folder-open", () => C.OpenFolder(Crash.Dir)));
@@ -668,7 +671,7 @@ namespace HallowUninstall
             var chosen = C.Orphans.All.Where(f => OrphanTicks.Contains(f.Id)).ToList();
             if (chosen.Count == 0 || C.Busy) return;
             if (!C.SnapMode && !Paths.TestMode && !AskDialog.Confirm(this, RemoveTitle(chosen), RemoveWarning(chosen), "Remove", true)) return;
-            C.Remove("Orphans", chosen, OrphanRestore, e => { OrphanTicks.Clear(); HistoryNote = Summary(e); Page = "history"; HistoryOpen.Add(e.Id); Rebuild(); });
+            C.Remove("Orphans", chosen, C.Orphans.All.ToList(), C.Orphans.AntiCheatProtected, OrphanRestore, e => { OrphanTicks.Clear(); HistoryNote = Summary(e); Page = "history"; HistoryOpen.Add(e.Id); Rebuild(); });
         }
         static string Summary(HistoryEntry e)
         {
@@ -830,7 +833,7 @@ namespace HallowUninstall
             var chosen = FlowLeft.All.Where(f => FlowTicks.Contains(f.Id)).ToList(); if (chosen.Count == 0) return;
             if (!C.SnapMode && !Paths.TestMode && !AskDialog.Confirm(this, RemoveTitle(chosen), RemoveWarning(chosen), "Remove", true)) return;
             FlowState = "removing"; Rebuild();
-            C.Remove(a.Name, chosen, FlowRestore, e => { FlowResult = e; FlowState = "done"; Rebuild(); });
+            C.Remove(a.Name, chosen, FlowLeft.All.ToList(), FlowLeft.AntiCheatProtected, FlowRestore, e => { FlowResult = e; FlowState = "done"; Rebuild(); });
         }
 
         // ================================================================ v1.2: bulk uninstall
@@ -1119,8 +1122,8 @@ namespace HallowUninstall
         UIElement HistoryPage()
         {
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-            sp.Children.Add(Header("History", "Everything Hallow Uninstall removed. Registry keys and startup entries come back with Restore registry backup; files and folders are in the Recycle Bin under their original paths.",
-                Ui.Ghost("Open backups folder", null, () => C.OpenFolder(Paths.Backups)), Ui.Ghost("Open Recycle Bin", null, () => C.OpenRecycleBin())));
+            sp.Children.Add(Header("History", "Everything Hallow Uninstall removed. Registry keys and startup entries come back with Restore registry backup; files and folders come back from the Recycle Bin with Restore files.",
+                Ui.Ghost("Removal report...", "What was removed, what was kept and why - to share when you ask for help (no user or PC name in it)", () => ShowReport(C.History.Entries)), Ui.Ghost("Open Recycle Bin", null, () => C.OpenRecycleBin())));
             if (!string.IsNullOrEmpty(HistoryNote)) { var n = MessageBar(HistoryNote, () => { HistoryNote = null; Rebuild(); }); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
             if (C.History.Entries.Count == 0) sp.Children.Add(Ui.Card(Wrap("Nothing removed yet.", "Muted")));
             foreach (var e in C.History.Entries) sp.Children.Add(HistoryCard(e));
@@ -1140,6 +1143,12 @@ namespace HallowUninstall
                 C.RestoreBackup(e, err => { HistoryNote = err ?? "Registry backup restored" + (e.Items.Any(i => i.Op == Op.DeleteService && i.Ok) ? " - restart Windows to bring back services / drivers." : "."); Rebuild(); });
             };
             btns.Children.Add(restore);
+            // v1.4: files and folders back from the Recycle Bin (only what this app sent there for this entry)
+            var inBin = e.InBin.Count; var allBack = e.Recycled.Count > 0 && inBin == 0;
+            var files = Ui.Ghost(allBack ? "Files restored" : "Restore files", inBin == 0 ? (allBack ? "Put back from the Recycle Bin" : "No files or folders went to the Recycle Bin") : "Puts back " + Fmt.Count(inBin, "item") + " from the Recycle Bin, to where " + (inBin == 1 ? "it was" : "they were"), () => RestoreFilesOf(e));
+            files.IsEnabled = inBin > 0 && !C.Busy; files.Margin = new Thickness(4, 0, 0, 0);
+            AutomationName(files, "Restore files of " + e.App + " from the Recycle Bin");
+            btns.Children.Add(files);
             var details = Ui.Ghost(HistoryOpen.Contains(e.Id) ? "Hide details" : "Show details", null, () => { if (!HistoryOpen.Remove(e.Id)) HistoryOpen.Add(e.Id); Rebuild(); });
             details.Margin = new Thickness(4, 0, 0, 0); btns.Children.Add(details);
             DockPanel.SetDock(btns, Dock.Right); top.Children.Add(btns);
@@ -1151,6 +1160,8 @@ namespace HallowUninstall
             if (e.Outcome != null) bits.Add(e.Outcome == BulkState.Done ? "uninstalled (bulk)" : e.Outcome == BulkState.Failed ? "didn't uninstall (bulk)" : e.Outcome == BulkState.Skipped ? "skipped (bulk)" : e.Outcome == BulkState.Cancelled ? "cancelled (bulk)" : e.Outcome);
             if (e.Outcome == null || e.Items.Count > 0) bits.Add(e.Removed + " removed");
             if (e.Failed > 0) bits.Add(e.Failed + " failed"); if (e.RestorePoint) bits.Add("restore point made"); if (e.Restored) bits.Add("registry restored");
+            if (allBack) bits.Add("files restored"); else if (e.Items.Any(i => i.Back)) bits.Add(e.Items.Count(i => i.Back) + " put back from the bin");
+            if (e.Kept != null && e.Kept.Count > 0) bits.Add(e.Kept.Count + " kept");
             var bl = Wrap(string.Join("  ·  ", bits), "Muted"); bl.FontSize = 11.5; tl.Children.Add(bl);
             if (e.Problem != null) { var p = Wrap(e.Problem, "Muted"); p.Foreground = Pal.B("#FFB060"); p.FontSize = 11.5; tl.Children.Add(p); }
             top.Children.Add(tl);
@@ -1164,15 +1175,26 @@ namespace HallowUninstall
                     g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     g.Children.Add(Ic(i.Ok ? "circle-check" : "triangle-exclamation", 12, i.Ok ? Pal.B("#6ED28C") : Pal.B("#FFB060")));
                     var what = Muted(i.Op == Op.Recycle ? (i.Kind ?? "Item") + " to Recycle Bin" : OpLabel(i.Op) + (i.Kind != null && i.Op != Op.RestorePoint ? " " + i.Kind.ToLowerInvariant() : "")); Grid.SetColumn(what, 1); g.Children.Add(what);
-                    var tgt = T((i.Display ?? "") + (i.Op == Op.RestorePoint ? "" : "  -  " + i.Target) + (i.Ok ? "" : "  (" + (i.Error ?? "failed") + ")"), 12, "Text", FontWeights.Normal); tgt.ToolTip = tgt.Text; Grid.SetColumn(tgt, 2); g.Children.Add(tgt);
+                    var tgt = T((i.Display ?? "") + (i.Op == Op.RestorePoint ? "" : "  -  " + i.Target) + (i.Ok ? "" : "  (" + (i.Error ?? "failed") + ")") + (i.Back ? "  (put back)" : ""), 12, "Text", FontWeights.Normal); tgt.ToolTip = tgt.Text; Grid.SetColumn(tgt, 2); g.Children.Add(tgt);
                     list.Children.Add(g);
                 }
+                // v1.4: what was offered but kept (not ticked), and why - the report says the same
+                foreach (var k in (e.Kept ?? new List<HistoryItem>()).Take(40))
+                {
+                    var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    g.Children.Add(Ic("ban", 12, Ui.Res("Muted")));
+                    var what = Muted("Kept " + (k.Kind ?? "item").ToLowerInvariant()); Grid.SetColumn(what, 1); g.Children.Add(what);
+                    var tgt = Muted((k.Display ?? "") + "  -  " + k.Target); tgt.ToolTip = (k.Target ?? "") + "\n" + Cap(k.Why); Grid.SetColumn(tgt, 2); g.Children.Add(tgt);
+                    list.Children.Add(g);
+                }
+                if (e.Kept != null && e.Kept.Count > 40) { var more = Ui.Small("... and " + (e.Kept.Count - 40) + " more kept (all of them are in the removal report)."); more.Margin = new Thickness(22, 2, 0, 0); list.Children.Add(more); }
                 card.Children.Add(list);
             }
             return Ui.Card(card);
         }
         public const string RestoreTitle = "Put back the registry backup?";
-        public const string RestoreText = "The registry keys and startup entries removed here come back.\n\nServices and drivers come back after a restart. Files are restored from the Recycle Bin, not here.";
+        public const string RestoreText = "The registry keys and startup entries removed here come back.\n\nServices and drivers come back after a restart. Files and folders come back with Restore files.";
         static string OpLabel(string op)
         {
             switch (op)

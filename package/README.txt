@@ -1,6 +1,18 @@
-HALLOW UNINSTALL 1.3.1 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.4 - removes apps completely, leftovers included
 
-WHAT'S NEW IN 1.3.1
+WHAT'S NEW IN 1.4
+- STARTUP APPS (new tab): everything that starts when you sign in - registry Run entries (yours and all users', 64- and 32-bit),
+  the Startup folders and tasks that start at log on - with what each starts, who made it and whether its signature checks out.
+  SWITCH THEM ON OR OFF, NEVER DELETED: off works exactly like Task Manager's Disable, so Task Manager and Settings show the same.
+  Entries for all users ask for admin once for all your changes. Anti-cheat, security software and Windows' own entries are
+  shown as PROTECTED and can't be switched off.
+- REMOVAL REPORT (History > "Removal report..."): a text of what was removed, what couldn't be, and what was kept and why - to
+  share when you ask for help. Your user name and the PC's name are left out; your user folder is written %USERPROFILE%.
+  Copy it or save it as a .txt.
+- RESTORE FILES (History): puts an entry's files and folders back from the Recycle Bin, to where they were - only what Hallow
+  Uninstall sent there for that entry (same path, same time), never over something that's there now. It asks first.
+
+NEW IN 1.3.1
 - Fixed: closing the window could make the app crash and leave a crash report instead of quitting.
 
 NEW IN 1.3
@@ -41,7 +53,10 @@ WHAT IT DOES
 - ORPHANS: things Windows forgot - folders in Program Files / ProgramData that no installed app owns, drivers and services that
   still load from them (like an emulator's kernel driver left after the emulator was removed), tasks and startup entries that
   point at missing files. Each with how sure Hallow is, and why. Nothing is ticked for you.
-- HISTORY: everything removed, with one-click "Restore registry backup".
+- STARTUP APPS: what starts when you sign in - switch it on or off like Task Manager (never deleted; protected ones can't be).
+- HISTORY: everything removed, with one-click "Restore registry backup", "Restore files" from the Recycle Bin, and a removal
+  report to share.
+
 
 SAFE BY DESIGN
 - Files and folders go to the Recycle Bin. Registry keys are saved to a .reg backup first. Services and drivers are set to

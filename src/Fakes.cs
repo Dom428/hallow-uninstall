@@ -11,6 +11,12 @@ using System.Web.Script.Serialization;
 namespace HallowUninstall
 {
     public class FakeVal { public string Kind, Str; public long Num; public string[] Multi; public string Bin; }
+    // v1.4: one thing in the fake Recycle Bin, with what it held (so putting it back puts back exactly that)
+    public class FakeBinItem
+    {
+        public string Original, Deleted, Tag; public bool IsDir;   // Deleted: UTC, round-trip format
+        public List<string> Dirs = new List<string>(); public Dictionary<string, long> Files = new Dictionary<string, long>(); public Dictionary<string, string> Shortcuts = new Dictionary<string, string>();
+    }
     // what a fake uninstaller does when it runs: the keys / folders / files it takes with it (the rest are leftovers)
     public class FakeEffect { public List<string> Keys = new List<string>(), Dirs = new List<string>(), Files = new List<string>(), Packages = new List<string>(); public int ExitCode; public string StartError; }   // StartError: it "didn't start" (e.g. the admin prompt was cancelled)
 
@@ -38,6 +44,8 @@ namespace HallowUninstall
         public Dictionary<string, string> Companies = new Dictionary<string, string>();   // v1.3: file -> CompanyName of its version info
         public Dictionary<string, string> Resources = new Dictionary<string, string>();   // v1.3: "@{pkg? ms-resource://...}" -> text
         public int Walked;                                     // v1.3: folders walked for sizes (tests: the cache spares walks)
+        public List<FakeBinItem> Bin = new List<FakeBinItem>(); // v1.4: the (fake) Recycle Bin's items - what Recycle took, to put back
+        public string FailBinRestore;                          // tests: make putting back from the bin fail
 
         static readonly StringComparer IC = StringComparer.OrdinalIgnoreCase;
         public void Normalize()
@@ -50,6 +58,14 @@ namespace HallowUninstall
             Texts = new Dictionary<string, string>(Texts ?? new Dictionary<string, string>(), IC); Signers = new Dictionary<string, string>(Signers ?? new Dictionary<string, string>(), IC);
             Companies = new Dictionary<string, string>(Companies ?? new Dictionary<string, string>(), IC); Resources = new Dictionary<string, string>(Resources ?? new Dictionary<string, string>(), IC);
             if (Junctions == null) Junctions = new List<string>();
+            if (Bin == null) Bin = new List<FakeBinItem>();
+        }
+        // v1.4: a made-up item in the Recycle Bin (tests and --snap): deleted at that time (UTC), from that path
+        public FakeBinItem AddToBin(string original, DateTime deletedUtc, bool dir)
+        {
+            var b = new FakeBinItem { Original = PathX.Norm(original), Deleted = deletedUtc.ToString("o"), Tag = "$R" + (Bin.Count + 1).ToString("D4"), IsDir = dir };
+            if (dir) b.Dirs.Add(PathX.Norm(original)); else b.Files[PathX.Norm(original)] = 1000;
+            Bin.Add(b); return b;
         }
         public static FakeWorld Load(string path)
         {
@@ -104,7 +120,7 @@ namespace HallowUninstall
     {
         public static Layers Make(FakeWorld w)
         {
-            return new Layers { Reg = new FakeRegistry(w), Fs = new FakeFs(w), Svc = new FakeServices(w), Tasks = new FakeTasks(w), Pkgs = new FakePackages(w), Proc = new FakeProcesses(w), Env = EnvPaths.Fake(), IsFake = true };
+            return new Layers { Reg = new FakeRegistry(w), Fs = new FakeFs(w), Svc = new FakeServices(w), Tasks = new FakeTasks(w), Pkgs = new FakePackages(w), Proc = new FakeProcesses(w), Env = EnvPaths.Fake(), Bin = new FakeBin(w), IsFake = true };
         }
         public static FakeWorld WorldOf(Layers l) { var r = l.Reg as FakeRegistry; return r == null ? null : r.W; }
     }
@@ -146,6 +162,11 @@ namespace HallowUninstall
                 foreach (var v in k.Values) W.SetValue(k.Key, v.Key, v.Value);
             }
             W.Log.Add("import " + Path.GetFileName(regFile));
+        }
+        public void Set(string key, string name, RegValue v)
+        {
+            W.SetValue(N(key), name, v);
+            W.Log.Add("set-value " + N(key) + " | " + name + " = " + (v.Bin != null ? BitConverter.ToString(v.Bin, 0, Math.Min(4, v.Bin.Length)) : v.Text));
         }
     }
 
@@ -196,8 +217,16 @@ namespace HallowUninstall
             foreach (var raw in paths)
             {
                 var p = N(raw);
+                // v1.4: what goes, goes into the (fake) bin - so it can be put back
+                var b = new FakeBinItem { Original = p, Deleted = DateTime.UtcNow.ToString("o"), Tag = "$R" + (W.Bin.Count + 1).ToString("D4"), IsDir = DirExists(p) };
+                b.Dirs.AddRange(W.Dirs.Where(d => d.Equals(p, StringComparison.OrdinalIgnoreCase) || d.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)));
                 W.Dirs.RemoveAll(d => d.Equals(p, StringComparison.OrdinalIgnoreCase) || d.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase));
-                foreach (var f in W.Files.Keys.Where(f => f.Equals(p, StringComparison.OrdinalIgnoreCase) || f.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)).ToList()) { W.Files.Remove(f); W.Shortcuts.Remove(f); }
+                foreach (var f in W.Files.Keys.Where(f => f.Equals(p, StringComparison.OrdinalIgnoreCase) || f.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    b.Files[f] = W.Files[f]; string sc; if (W.Shortcuts.TryGetValue(f, out sc)) b.Shortcuts[f] = sc;
+                    W.Files.Remove(f); W.Shortcuts.Remove(f);
+                }
+                W.Bin.Add(b);
                 W.Recycled.Add(p); W.Log.Add("recycle " + p);
             }
             return null;
@@ -227,6 +256,34 @@ namespace HallowUninstall
         {
             if (W.Tasks.RemoveAll(x => x.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) == 0) throw new InvalidOperationException("no such task");
             W.Log.Add("delete-task " + path);
+        }
+        public void SetEnabled(string path, bool on)
+        {
+            var t = W.Tasks.FirstOrDefault(x => x.Path.Equals(path, StringComparison.OrdinalIgnoreCase)); if (t == null) throw new InvalidOperationException("no such task");
+            t.Enabled = on; W.Log.Add((on ? "enable-task " : "disable-task ") + path);
+        }
+    }
+
+    // v1.4: the fake Recycle Bin - putting an item back re-adds exactly what Recycle took (and refuses to overwrite)
+    public class FakeBin : IRecycleBin
+    {
+        readonly FakeWorld W; public FakeBin(FakeWorld w) { W = w; }
+        public List<BinItem> Items()
+        {
+            return W.Bin.Select(b => { DateTime t; DateTime.TryParse(b.Deleted, null, System.Globalization.DateTimeStyles.RoundtripKind, out t); return new BinItem { Original = b.Original, Deleted = t.ToUniversalTime(), Tag = b.Tag, IsDir = b.IsDir, Size = b.Files.Values.Sum() }; }).ToList();
+        }
+        public string Restore(BinItem item)
+        {
+            if (W.FailBinRestore != null) return W.FailBinRestore;
+            var b = W.Bin.FirstOrDefault(x => x.Tag == item.Tag); if (b == null) return "it isn't in the Recycle Bin any more";
+            var fs = new FakeFs(W);
+            if (fs.DirExists(b.Original) || fs.FileExists(b.Original)) return "something is at its place now";
+            var parent = Path.GetDirectoryName(b.Original); if (parent != null) W.AddDir(parent);
+            foreach (var d in b.Dirs) W.AddDir(d);
+            foreach (var f in b.Files) W.AddFile(f.Key, f.Value);
+            foreach (var s in b.Shortcuts) W.Shortcuts[s.Key] = s.Value;
+            W.Bin.Remove(b); W.Log.Add("restore-bin " + b.Original);
+            return null;
         }
     }
 

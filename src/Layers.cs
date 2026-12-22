@@ -6,6 +6,7 @@
 //   ITasks       scheduled tasks (Task Scheduler COM)
 //   IPackages    Store / MSIX apps (read: Get-AppxPackage, remove: Remove-AppxPackage = PackageManager.RemovePackageAsync)
 //   IProcesses   the apps' own uninstallers, msiexec, reg import, a restore point; is a full-screen game running, is an app in use
+//   IRecycleBin  v1.4: the Recycle Bin's own items (where they were, when they were deleted) - read, and put back; never emptied
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -46,6 +47,7 @@ namespace HallowUninstall
         void DeleteKey(string key);                // the whole tree
         void DeleteValue(string key, string name);
         void Import(string regFile);               // puts a .reg backup back
+        void Set(string key, string name, RegValue v);   // v1.4: only ever a StartupApproved value (on / off at startup, as Task Manager does)
     }
 
     public interface IFileSystem
@@ -81,12 +83,27 @@ namespace HallowUninstall
         void Delete(string name);                  // DeleteService (gone at the next restart if it's running)
     }
 
-    public class TaskInfo { public string Path, Command, Arguments; public bool Enabled; }
+    public class TaskInfo { public string Path, Command, Arguments; public bool Enabled; public bool AtLogon; }   // AtLogon (v1.4): it has an "at log on" trigger
     public interface ITasks
     {
         List<TaskInfo> All();
         string Xml(string path);
         void Delete(string path);
+        void SetEnabled(string path, bool on);     // v1.4: the startup manager (Task Scheduler's own Enabled - a task is never deleted there)
+    }
+
+    // v1.4: one item in the Recycle Bin, as the bin's own shell folder shows it
+    public class BinItem
+    {
+        public string Original;                    // where it was (full path)
+        public DateTime Deleted;                   // when it went to the bin (UTC)
+        public string Tag;                         // the bin item's own parsing name (real: its $R path) - how it is found again
+        public bool IsDir; public long Size;
+    }
+    public interface IRecycleBin
+    {
+        List<BinItem> Items();
+        string Restore(BinItem item);              // back to its original path (IFileOperation move of the bin's own item); null = done
     }
 
     public class PackageInfo
@@ -169,6 +186,7 @@ namespace HallowUninstall
     public class Layers
     {
         public IRegistry Reg; public IFileSystem Fs; public IServices Svc; public ITasks Tasks; public IPackages Pkgs; public IProcesses Proc; public EnvPaths Env;
+        public IRecycleBin Bin;   // v1.4
         public bool IsFake;
     }
 }

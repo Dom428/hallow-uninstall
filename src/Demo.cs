@@ -229,8 +229,77 @@ namespace HallowUninstall
                 add(Op.DeleteKey, "Registry key", "Glimmer Photo", @"HKCU\Software\Glimmer Labs\Glimmer Photo", true, null);
                 add(Op.Recycle, "Folder", "Glimmer Photo", @"C:\Program Files\Glimmer Labs\Glimmer Photo", true, null);
                 add(Op.Recycle, "Folder", "Glimmer Photo", @"C:\Users\you\AppData\Roaming\Glimmer Photo", true, null);
+                add(Op.Recycle, "Folder", "Glimmer Photo (Start menu)", SM + @"\Glimmer Photo", true, null);
+            }
+            // v1.4: when each went to the Recycle Bin, and what was offered but kept (not ticked)
+            foreach (var i in e.Items.Where(x => x.Op == Op.Recycle && x.Ok)) i.When = when.ToUniversalTime().ToString("o");
+            if (app == "Orphans")
+            {
+                e.Kept.Add(new HistoryItem { Op = "kept", Kind = "Folder", Display = "Nimbus Old Tools", Target = PF86 + @"\Nimbus Old Tools", Why = "not ticked (high confidence) - an empty folder with no installed app", Ok = true });
+                e.Kept.Add(new HistoryItem { Op = "kept", Kind = "Service", Display = "Nimbus VPN Service", Target = "OldVpnSvc", Why = "not ticked (medium confidence) - its file is missing - and it starts with Windows", Ok = true });
+                e.AntiCheatProtected = 1;
+            }
+            else
+            {
+                e.Kept.Add(new HistoryItem { Op = "kept", Kind = "Folder", Display = "Glimmer Photo", Target = @"C:\Users\you\Documents\Glimmer Photo", Why = "not ticked (medium confidence) - named after the app - in Documents, so it may hold your own files (saves, projects)", Ok = true });
+                e.Kept.Add(new HistoryItem { Op = "kept", Kind = "Registry key", Display = "GlimmerPhotoShared", Target = @"HKLM\SOFTWARE\GlimmerPhotoShared", Why = "not ticked (medium confidence) - its name starts like the app's", Ok = true });
             }
             return e;
+        }
+
+        // v1.4 --snap / tests: the sample entry's files really in the (fake) Recycle Bin, sent there at the entry's time - so Restore
+        // files finds them (and one that has something at its place again: it stays)
+        public static void Binned(FakeWorld w, HistoryEntry e)
+        {
+            var fs = new FakeFs(w);
+            foreach (var i in e.Items.Where(x => x.Op == Op.Recycle && x.Ok))
+            {
+                if (fs.DirExists(i.Target) || fs.FileExists(i.Target)) fs.Recycle(new[] { i.Target }); else w.AddToBin(i.Target, DateTime.UtcNow, true);
+                w.Bin[w.Bin.Count - 1].Deleted = DateTime.Parse(i.When, null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime().AddSeconds(1).ToString("o");
+            }
+        }
+
+        // ---- v1.4 the startup manager: what starts at sign-in on the made-up PC (its own apps, one switched off, one whose file is gone,
+        // a shortcut in each Startup folder, tasks at sign-in) and what's protected (Windows Security, anti-cheat, security software,
+        // Windows' own task). Kept out of Build() so the older tests' orphan counts stay as they are.
+        public static void AddStartup(FakeWorld w)
+        {
+            var run = StartupList.RunCU; var lm = StartupList.RunLM; var lm32 = StartupList.RunLM32;
+            var discord = LA + @"\Discord\Update.exe"; w.Signers[discord] = "Discord Inc."; w.Companies[discord] = "Discord Inc.";
+            w.SetValue(run, "Discord", RegValue.S("\"" + discord + "\" --processStart Discord.exe"));
+            var spot = AD + @"\Spotify\Spotify.exe"; w.Signers[spot] = "Spotify AB"; w.Companies[spot] = "Spotify Ltd";
+            w.SetValue(run, "Spotify", RegValue.S("\"" + spot + "\" --autostart --minimized"));
+            w.SetValue(StartupList.ApprovedRunCU, "Spotify", RegValue.B(StartupList.Value(false, Today.AddDays(-12).ToUniversalTime())));   // switched off in Task Manager
+            var od = LA + @"\Microsoft\OneDrive\OneDrive.exe"; w.AddFile(od, 4000000); w.Signers[od] = "Microsoft Corporation"; w.Companies[od] = "Microsoft Corporation";
+            w.SetValue(run, "OneDrive", RegValue.S("\"" + od + "\" /background"));
+            var steam = PF86 + @"\Steam\steam.exe"; w.Signers[steam] = "Valve Corp."; w.Companies[steam] = "Valve Corporation";
+            w.SetValue(lm32, "Steam", RegValue.S("\"" + steam + "\" -silent"));
+            var sec = @"C:\Windows\System32\SecurityHealthSystray.exe"; w.AddFile(sec, 90000); w.Signers[sec] = "Microsoft Windows"; w.Companies[sec] = "Microsoft Corporation";
+            w.SetValue(lm, "SecurityHealth", RegValue.X(@"%windir%\System32\SecurityHealthSystray.exe"));
+            var rtk = @"C:\Windows\System32\RtkAudUService64.exe"; w.AddFile(rtk, 900000); w.Signers[rtk] = "Realtek Semiconductor Corp.";
+            w.SetValue(lm, "RtkAudUService", RegValue.S("\"" + rtk + "\" -background"));
+            var mb = PF + @"\Malwarebytes\Anti-Malware\mbamtray.exe"; w.AddFile(mb, 3000000); w.Signers[mb] = "Malwarebytes Inc"; w.Companies[mb] = "Malwarebytes";
+            w.SetValue(lm, "Malwarebytes Tray", RegValue.S("\"" + mb + "\""));
+            var fc = PF + @"\FACEIT AC\faceitclient.exe"; w.AddFile(fc, 3000000); w.Signers[fc] = "FACEIT Limited";
+            w.SetValue(lm, "FACEIT", RegValue.S("\"" + fc + "\" -autostart"));
+            var obs = PF + @"\obs-studio\bin\64bit\obs64.exe"; w.Signers[obs] = "OBS Project"; w.Companies[obs] = "OBS Project";
+            w.SetValue(lm, "OBS Replay Buffer", RegValue.S("\"" + obs + "\" --startreplaybuffer --minimize-to-tray"));
+            // the Startup folders
+            var userSf = USM + @"\Startup"; var allSf = SM + @"\Startup";
+            var notes = LP + @"\Hallow Notes\HallowNotes.exe"; w.Signers[notes] = "Hallow"; w.Companies[notes] = "Hallow";
+            w.AddShortcut(userSf + @"\Hallow Notes.lnk", notes);
+            w.AddShortcut(userSf + @"\Old sync tool.lnk", @"C:\Program Files\OldSync\oldsync.exe");
+            w.AddFile(userSf + @"\desktop.ini", 200);
+            var logi = PF + @"\LogiOptionsPlus\logioptionsplus_agent.exe"; w.AddFile(logi, 9000000); w.Signers[logi] = "Logitech Inc"; w.Companies[logi] = "Logitech";
+            w.AddShortcut(allSf + @"\Logi Options+.lnk", logi);
+            // tasks that start at sign-in
+            var glimTask = w.Tasks.FirstOrDefault(t => t.Path == @"\Glimmer Photo Update"); if (glimTask != null) glimTask.AtLogon = true;
+            w.Signers[PF + @"\Glimmer Labs\Glimmer Photo\GlimmerUpdate.exe"] = "Glimmer Labs Ltd"; w.Companies[PF + @"\Glimmer Labs\Glimmer Photo\GlimmerUpdate.exe"] = "Glimmer Labs Ltd";
+            w.Tasks.Add(new TaskInfo { Path = @"\Riot Vanguard\vgtray", Command = PF + @"\Riot Vanguard\vgtray.exe", Enabled = true, AtLogon = true });
+            w.AddFile(PF + @"\Riot Vanguard\vgtray.exe", 4000000);
+            w.AddFile(@"C:\Windows\System32\wpcmon.exe", 300000); w.Signers[@"C:\Windows\System32\wpcmon.exe"] = "Microsoft Windows"; w.Companies[@"C:\Windows\System32\wpcmon.exe"] = "Microsoft Corporation";
+            w.Tasks.Add(new TaskInfo { Path = @"\Microsoft\Windows\Shell\FamilySafetyMonitor", Command = @"%windir%\System32\wpcmon.exe", Enabled = true, AtLogon = true });
+            w.Tasks.Add(new TaskInfo { Path = @"\Blender Asset Sync", Command = PF + @"\Blender Foundation\Blender 4.2\blender.exe", Arguments = "--background --python sync.py", Enabled = false, AtLogon = true });
         }
     }
 }

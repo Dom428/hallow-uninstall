@@ -232,6 +232,7 @@ namespace HallowUninstall
                 var e = new HistoryEntry { Id = b.Id + "-" + n.ToString("D2"), Time = DateTime.Now.ToString("s"), App = it.App.Name, Batch = b.Id, Outcome = it.State, Why = it.Why,
                     Problem = it.State == BulkState.Done && it.Why != BulkWhy.Restart ? null : it.Message };
                 if (b.Problem != null) e.Problem = (e.Problem == null ? "" : e.Problem + " ") + b.Problem;
+                foreach (var f in b.LeftoversOf(it)) e.Kept.Add(HistoryStore.KeptItem(f));   // v1.4: what it left, until some of it is removed (Attach)
                 it.Entry = e; l.Add(e);
             }
             return l;
@@ -257,6 +258,7 @@ namespace HallowUninstall
                 touched.Add(it);
                 it.Entry.Items.Add(Item(s));
             }
+            foreach (var f in chosen) { string owner; if (!b.Owner.TryGetValue(f.Id, out owner)) continue; var it = b.ItemOf(owner); if (it != null && it.Entry != null) it.Entry.Kept.RemoveAll(k => k.Ref == f.Id); }   // v1.4: removed after all
             var rp = plan.Steps.FirstOrDefault(x => x.Op == Op.RestorePoint);
             foreach (var it in touched)
             {
@@ -268,7 +270,7 @@ namespace HallowUninstall
         static HistoryItem Item(PlanStep s)
         {
             return new HistoryItem { Kind = s.Kind, Display = s.Display, Target = s.Name == null ? s.Target : s.Target + " | " + s.Name, Op = s.Op,
-                Backup = s.Ok && System.IO.File.Exists(s.Backup ?? "") ? s.Backup : null, Ok = s.Ok, Error = s.Error };
+                Backup = s.Ok && System.IO.File.Exists(s.Backup ?? "") ? s.Backup : null, Ok = s.Ok, Error = s.Error, When = s.When };
         }
 
         // the one-line summary for the end of a batch

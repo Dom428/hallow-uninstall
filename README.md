@@ -7,6 +7,32 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.4
+
+- **Startup apps** (a new tab): everything that starts when you sign in - Run values in the registry (yours in HKCU, and all users'
+  in HKLM, 64-bit and 32-bit), the Startup folders (yours and all users') and scheduled tasks with an "at log on" trigger. Each row
+  shows what it starts (the command, the file), who made it, and whether the file's signature checks out ("signed by X (verified)" /
+  "no verified signature" / "its file is missing"). **Switch them on or off - never deleted.** Off works exactly like Task Manager's
+  Disable: the entry's value under `Explorer\StartupApproved` (`Run`, `Run32`, `StartupFolder`, in HKCU or HKLM) is set to "off"
+  (`03` + the time) or "on" (`02`), so **Task Manager and Settings > Startup show the same**. Tasks are switched with Task Scheduler's
+  own Enabled. Move switches, then **Apply changes**: yours change as you; all-users entries and tasks go through the elevated helper
+  together - **one admin prompt** for the batch. The helper re-reads every entry itself and refuses anything that isn't a startup
+  entry or is protected.
+- **Protected startup entries** are listed (under "Protected", closed by default) but **never switchable**: anti-cheat (the same list
+  as the rest of the app - FACEIT, Vanguard, EasyAntiCheat ...), security software (Windows Security, antivirus / anti-malware) and
+  Windows' own (a `\Microsoft\` task, a file in the Windows folder or signed "Microsoft Windows"). Each says why.
+- **Removal report**: History > "Removal report..." (also in the "..." menu) - a plain text of what was removed, what couldn't be (and
+  why), **what was offered but kept, and why** (not ticked, with its confidence and reasons), anti-cheat that wasn't offered, restore
+  points and problems. To share when you ask for help: your user folder is written `%USERPROFILE%`, and your **user name and the PC's
+  name are left out** everywhere. Read it in the window, then Copy or Save as a .txt.
+- **Restore files from History**: each entry's "Restore files" puts its files and folders back from the Recycle Bin, to where they
+  were. Only the bin items **this app sent there for that entry** - matched by the original path **and** the time it was deleted
+  (recorded with every removal from 1.4; for older entries, the entry's own time) - never an older copy of the same folder, and never
+  over something that's at that place now (that one stays in the bin). It asks first and lists every item. Program Files / ProgramData
+  items go through the helper (one admin prompt). It uses the shell's `IFileOperation` on the bin's own items, as Hallow Files does.
+- History also lists what was kept (Show details) and which items were put back. `status.json` gains `startupEntries` and `startupOff`
+  (counts); the pipe takes `open startup`.
+
 ## What's new in 1.3.1
 
 - **Fixed: a crash on quit.** Closing the window called Quit while WPF was still closing it, and Quit closed the window again ("Cannot ... Close ... while a Window is closing"). Quit now runs right after the close; a test closes the window the way the X does.
@@ -100,8 +126,13 @@ that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box
   maker that has no app here and no device using it, each with who made it; anti-cheat ones labelled as such.
 
 **History and undo** - every removal is listed with what was removed (and what couldn't be): **Restore registry backup** puts back the
-keys and startup entries in one click (`reg import` of Hallow's own backups; services and drivers come back after a restart), and the
-files and folders are in the Recycle Bin under their original paths (**Open Recycle Bin**).
+keys and startup entries in one click (`reg import` of Hallow's own backups; services and drivers come back after a restart), and
+**Restore files** (1.4) puts the files and folders back from the Recycle Bin - only the items this removal sent there. **Removal
+report...** (1.4) makes a text to share when you ask for help (what was removed, what was kept and why; no user or PC name).
+
+**Startup apps** (1.4) - Run values (HKCU, HKLM 64 / 32-bit), the Startup folders (yours, all users') and tasks that start at log on,
+with what each starts, its publisher and signature; switch them on or off the way Task Manager does (never deleted). Anti-cheat,
+security software and Windows' own entries are shown as protected and can't be switched.
 
 ## How leftovers are found
 
@@ -172,11 +203,12 @@ This app deletes things, so:
 ## Family
 
 - Pipe `HallowFamily.Uninstall.<user>` (this user only, never the network) and `HallowUninstall.exe --cmd <line>`:
-  `ping`, `status`, `open [installed|orphans|history|settings]`, `menu`, `invoke <id>` (installed / orphans / history / rescan /
+  `ping`, `status`, `open [installed|orphans|startup|history|settings]`, `menu`, `invoke <id>` (installed / orphans / startup / history / rescan /
   settings), `quit` (refused with `error busy removing` while an uninstall or removal runs).
 - `status.json` in `%APPDATA%\HallowUninstall`: counts and states only - `installedApps`, `storeApps`, `orphans`, `orphanFolders`,
   `orphanDriversServices`, `orphanTasksStartup`, `antiCheatAdvanced`, `antiCheatProtected`, `historyEntries`, `scanning`, `busy`, `bulkQueue`
-  (1.2: apps still to uninstall in a running batch), `systemDriversInfo` (1.3: drivers in `System32\drivers` shown only), `look`,
+  (1.2: apps still to uninstall in a running batch), `systemDriversInfo` (1.3: drivers in `System32\drivers` shown only),
+  `startupEntries` / `startupOff` (1.4: startup entries, and how many are switched off), `look`,
   `lastCrash`. Never an app name, path or key.
 - `theme.json` light / dark + the Hallow accent (own accent: mint `#8FD3C8`); crash reports in `%APPDATA%\HallowUninstall\crashes` with
   paths and registry keys scrubbed; updates from GitHub releases of `Dom428/hallow-uninstall` (asks first, checks SHA-256).
@@ -218,18 +250,27 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
   why such drivers are only under Advanced and never ticked.
 - **Restore points**: Windows makes at most one per 24 hours by default and needs System Protection on.
 - Running drivers can't be unloaded; they're gone after a restart.
+- **Startup apps** (1.4): on / off only - Hallow never deletes a startup entry here (remove the app, or use Orphans for entries whose
+  file is gone). HKCU has a single Run key (Windows has no separate 32-bit one for you). Other autostart places (services, Winlogon,
+  shell extensions, `RunOnce`, Active Setup) aren't listed. A task counts only if it has an "at log on" trigger. Protected entries
+  can't be switched off here at all - use the app's own settings if you really mean to.
+- **Restore files** (1.4) needs the items still in the Recycle Bin (emptied = gone), and puts nothing back over a file or folder
+  that's there now. Older History entries (before 1.4) didn't record when each item was deleted, so they match by the entry's time.
+
+
 
 ## Build and test
 
 ```powershell
 .\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
-tests\UninstallTests.exe  # 402 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
+tests\UninstallTests.exe  # 461 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
 .\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 860 px (the minimum), plus the confirmation dialogs, from a made-up PC (Demo.cs)
 .\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
 ```
 
 Test mode: `HALLOW_UNINSTALL_TESTDIR=<folder>` - data, backups, plans and a `fake-world.json` live there; the real layers refuse to exist,
 and the helper is started without an admin prompt. Everything outside lives behind small interfaces (`Layers.cs`: registry, file system,
-services, tasks, packages, processes) so the logic is tested on fakes (`Fakes.cs`).
+services, tasks, packages, processes, the Recycle Bin) so the logic is tested on fakes (`Fakes.cs`).
+
 
 Icons: Font Awesome Free by Fonticons, Inc. (CC BY 4.0).

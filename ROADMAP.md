@@ -1,6 +1,18 @@
 # Hallow Uninstall - roadmap
 
-## 1.3 (this version)
+## 1.4 (this version)
+- **Startup manager** (Startup tab): Run values (HKCU, HKLM 64 / 32-bit), the Startup folders (user, all users) and tasks that start at
+  log on, with what each starts, its publisher and verified signer. Enable / disable only - never deleted: the `Explorer\StartupApproved`
+  values Task Manager writes (so Task Manager and Settings agree), tasks through the Task Scheduler's Enabled; all-users entries and tasks
+  through the helper (one admin prompt per Apply), which re-reads and re-checks each. Anti-cheat, security software and Windows' own
+  entries shown as protected, never switchable.
+- **Removal report** (text, History > "Removal report..."): removed / couldn't remove / kept and why / protected, from History - user folder
+  as `%USERPROFILE%`, no user name, no machine name; Copy or Save as. History now records what was offered but kept.
+- **Restore from History: files back from the Recycle Bin** (IFileOperation on the bin's own items, as Hallow Files does) - only the items
+  this app sent there (original path + deletion time, recorded per item from 1.4), never over something there now; asks first; admin
+  paths through the helper.
+
+## 1.3
 - **Folder sizes** for apps without `EstimatedSize`: background walk (Windows' background priority, cancellable, never through a
   junction / reparse point, another app inside left out), cached in `sizes.json` (measured again on a new version / install date / folder,
   or after a month), so "Big" and "Biggest first" cover everything.
@@ -34,11 +46,10 @@
 - History with one-click registry restore; anti-cheat protection (Advanced only, never ticked).
 - Family: pipe, status.json (counts only), theme, crash reports, updater, --snap.
 
-## 1.4 - next
-- **Startup manager** view (Run keys, Startup folders, tasks that start at logon) with enable / disable - disable only, never delete.
-- **Restore from History**: also put files back from the Recycle Bin (IFileOperation on the bin's items, as Hallow Files does).
+## 1.5 - next
 - Re-create deleted services from their .reg backup without a restart (SCM `CreateService` from the backed-up values).
-- Export a removal report (text) to share when asking for help.
+- ~~Startup manager~~, ~~Restore files from the Recycle Bin~~, ~~removal report~~ - done in 1.4.
+
 
 ## Later / ideas
 - Install tracing (snapshot before / after an installer) for exact leftovers - opt-in, as it needs to watch the whole disk and registry.

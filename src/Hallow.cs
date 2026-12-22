@@ -127,7 +127,7 @@ namespace HallowUninstall
             var t = Regex.Replace(s ?? "", @"(?:[A-Za-z]:\\|\\\\|\\\?\?\\)[^'""\r\n]*", "<path>");
             return Regex.Replace(t, @"\b(?:HKLM|HKCU|HKCR|HKU|HKEY_[A-Z_]+)\\[^'""\r\n]*", "<key>", RegexOptions.IgnoreCase);
         }
-        static string WindowsVersion()
+        public static string WindowsVersion()   // v1.4: also in the removal report
         {
             try
             {

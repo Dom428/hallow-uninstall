@@ -22,13 +22,16 @@ namespace HallowUninstall
     {
         public const string RestorePoint = "restore-point", ExportKey = "export-key", ExportValue = "export-value", ExportTask = "export-task",
             DisableService = "disable-service", DeleteService = "delete-service", DeleteTask = "delete-task", DeleteValue = "delete-value",
-            DeleteKey = "delete-key", Recycle = "recycle", ImportReg = "import-reg";
-        public static readonly string[] Order = { RestorePoint, ExportKey, ExportValue, ExportTask, DisableService, DeleteService, DeleteTask, DeleteValue, DeleteKey, Recycle, ImportReg };
+            DeleteKey = "delete-key", Recycle = "recycle", ImportReg = "import-reg",
+            StartupOnOff = "startup-on-off", TaskOnOff = "task-on-off", RestoreBin = "restore-bin";   // v1.4: the startup manager; files back from the Recycle Bin
+        public static readonly string[] Order = { RestorePoint, ExportKey, ExportValue, ExportTask, DisableService, DeleteService, DeleteTask, DeleteValue, DeleteKey, Recycle, ImportReg, StartupOnOff, TaskOnOff, RestoreBin };
     }
     public class PlanStep
     {
         public string Op, Target, Name, Image, Backup, Display, Kind;   // Image: a service's ImagePath when the plan was made (the helper refuses if it changed)
         public bool Admin;
+        public bool On;        // v1.4 startup-on-off / task-on-off: switch it on (true) or off
+        public string When;    // v1.4 recycle: when it went to the Recycle Bin (UTC, filled in when it ran); restore-bin: the bin item's date deleted
         public bool Ok; public string Error;                           // filled in when it ran
     }
     public class RemovalPlan
@@ -104,11 +107,13 @@ namespace HallowUninstall
             var exported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var bin = new List<PlanStep>();
+            List<StartupEntry> startup = null;   // v1.4: read once, when a startup step needs it (what's there NOW, not what the app saw)
+            Func<List<StartupEntry>> now = () => startup ?? (startup = StartupList.Read(l));
             foreach (var s in list)
             {
                 if (s.Op == Op.Recycle) { bin.Add(s); continue; }
                 if (progress != null) progress(s.Op + " " + (s.Display ?? s.Target));
-                try { s.Error = One(s, plan, l, exported, disabled); s.Ok = s.Error == null; }
+                try { s.Error = One(s, plan, l, exported, disabled, now); s.Ok = s.Error == null; }
                 catch (Exception e) { s.Ok = false; s.Error = e.Message; }
             }
             if (bin.Count > 0)
@@ -125,19 +130,53 @@ namespace HallowUninstall
                 {
                     if (progress != null) progress("recycle " + go.Count);
                     string err; try { err = l.Fs.Recycle(go.Select(s => PathX.Norm(s.Target)).ToList()); } catch (Exception e) { err = e.Message; }
+                    var when = DateTime.UtcNow.ToString("o");   // v1.4: so Restore from History finds exactly these items in the bin
                     foreach (var s in go)
                     {
                         var still = l.Fs.DirExists(s.Target) || l.Fs.FileExists(s.Target);
                         s.Ok = err == null && !still; s.Error = s.Ok ? null : (err ?? "it's still there (in use?)");
+                        if (s.Ok) s.When = when;
                     }
                 }
             }
         }
         static void Write(string file, string text, Encoding enc) { Directory.CreateDirectory(Path.GetDirectoryName(file)); File.WriteAllText(file, text, enc); }
-        static string One(PlanStep s, RemovalPlan plan, Layers l, HashSet<string> exported, HashSet<string> disabled)
+        static string One(PlanStep s, RemovalPlan plan, Layers l, HashSet<string> exported, HashSet<string> disabled, Func<List<StartupEntry>> startupNow)
         {
             switch (s.Op)
             {
+                // ---- v1.4 the startup manager: on / off only. The Run value, the file or the task itself is never changed or deleted.
+                case Op.StartupOnOff:
+                {
+                    var bad = StartupList.CheckApproved(s.Target, s.Name); if (bad != null) return "refused: " + bad;
+                    var e = startupNow().FirstOrDefault(x => x.Kind != "task" && string.Equals(x.ApprovedKey, s.Target, StringComparison.OrdinalIgnoreCase) && string.Equals(x.ValueName, s.Name, StringComparison.OrdinalIgnoreCase));
+                    if (e == null) return "refused: it isn't a startup entry (any more)";
+                    if (e.Protected != null) return "refused: " + e.Protected;
+                    l.Reg.Set(e.ApprovedKey, e.ValueName, RegValue.B(StartupList.Value(s.On, DateTime.UtcNow)));
+                    return null;
+                }
+                case Op.TaskOnOff:
+                {
+                    var bad = Safety.CheckTask(s.Target); if (bad != null) return "refused: " + bad;
+                    var e = startupNow().FirstOrDefault(x => x.Kind == "task" && string.Equals(x.Key, s.Target, StringComparison.OrdinalIgnoreCase));
+                    if (e == null) return "refused: it isn't a task that starts at sign-in (any more)";
+                    if (e.Protected != null) return "refused: " + e.Protected;
+                    l.Tasks.SetEnabled(e.Key, s.On);
+                    return null;
+                }
+                // ---- v1.4 back from the Recycle Bin: only the bin item that went there from this path at that time, never over something
+                case Op.RestoreBin:
+                {
+                    var bad = Safety.CheckPath(s.Target, l.Env); if (bad != null) return "refused: " + bad;
+                    if (l.Bin == null) return "no Recycle Bin";
+                    DateTime when; if (!DateTime.TryParse(s.When ?? "", null, System.Globalization.DateTimeStyles.RoundtripKind, out when)) return "refused: no date deleted";
+                    when = when.ToUniversalTime();
+                    if (l.Fs.DirExists(s.Target) || l.Fs.FileExists(s.Target)) return "something is at its place now - it stays in the Recycle Bin";
+                    var it = l.Bin.Items().Where(b => PathX.Same(b.Original, s.Target) && Math.Abs((b.Deleted - when).TotalSeconds) <= 2).OrderBy(b => Math.Abs((b.Deleted - when).TotalSeconds)).FirstOrDefault();
+                    if (it == null) return "it isn't in the Recycle Bin any more";
+                    var err = l.Bin.Restore(it); if (err != null) return err;
+                    return l.Fs.DirExists(s.Target) || l.Fs.FileExists(s.Target) ? null : "it isn't back (Windows didn't say why)";
+                }
                 case Op.RestorePoint: return l.Proc.RestorePoint(s.Target);
                 case Op.ExportKey:
                 {
@@ -306,7 +345,7 @@ namespace HallowUninstall
                         foreach (var s in plan.AdminSteps.ToList())
                         {
                             var d = done.Steps.FirstOrDefault(x => x.Op == s.Op && x.Target == s.Target && x.Name == s.Name);
-                            if (d != null) { s.Ok = d.Ok; s.Error = d.Error; }
+                            if (d != null) { s.Ok = d.Ok; s.Error = d.Error; s.When = d.When; }
                         }
                     }
                     else
@@ -323,7 +362,7 @@ namespace HallowUninstall
         }
         public static void Rebind(Layers l, FakeWorld w)
         {
-            var n = FakeLayers.Make(w); l.Reg = n.Reg; l.Fs = n.Fs; l.Svc = n.Svc; l.Tasks = n.Tasks; l.Pkgs = n.Pkgs; l.Proc = n.Proc;
+            var n = FakeLayers.Make(w); l.Reg = n.Reg; l.Fs = n.Fs; l.Svc = n.Svc; l.Tasks = n.Tasks; l.Pkgs = n.Pkgs; l.Proc = n.Proc; l.Bin = n.Bin;
         }
     }
 }

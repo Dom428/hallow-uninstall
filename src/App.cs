@@ -24,14 +24,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.3.1";
+        public const string Version = "1.4";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -134,6 +134,7 @@ namespace HallowUninstall
         public readonly bool SnapMode;
         public List<InstalledApp> Apps = new List<InstalledApp>();
         public ScanResult Orphans = new ScanResult();
+        public List<StartupEntry> StartupItems = new List<StartupEntry>();   // v1.4: what starts when you sign in (read with every scan)
         public HistoryStore History;
         public volatile bool Scanning, Busy; public DateTime? LastScan;
         public MainWindow Win;
@@ -175,18 +176,19 @@ namespace HallowUninstall
             if (SnapMode) { ScanNow(); Scanning = false; Fire(); return; }
             new Thread(() =>
             {
-                List<InstalledApp> apps = null; ScanResult orph = null; string err = null;
+                List<InstalledApp> apps = null; ScanResult orph = null; string err = null; List<StartupEntry> start = null;
                 try
                 {
                     apps = Inventory.All(L, true);
                     if (S.MeasureSizes) try { Sizes.Apply(L, apps, Cache, Fmt.Now); } catch { }   // v1.3: sizes measured before (cached) at once
                     orph = Scanner.Orphans(L, apps);
+                    try { start = StartupList.Read(L); } catch { start = new List<StartupEntry>(); }   // v1.4
                 }
                 catch (Exception e) { err = e.Message; }
                 ui.BeginInvoke(new Action(() =>
                 {
                     Scanning = false;
-                    if (apps != null) { Apps = apps; Orphans = orph; LastScan = DateTime.Now; }
+                    if (apps != null) { Apps = apps; Orphans = orph; StartupItems = start ?? new List<StartupEntry>(); LastScan = DateTime.Now; }
                     if (err != null) Message = "The scan didn't finish: " + Crash.NoPaths(err);
                     Fire();
                     if (apps != null) StartSizes();
@@ -198,7 +200,7 @@ namespace HallowUninstall
         {
             Apps = Inventory.All(L, true);
             if (S.MeasureSizes) { var todo = Sizes.Apply(L, Apps, Cache, Fmt.Now); Sizes.Measure(L, todo, Apps, Cache, null, null); if (!SnapMode) Cache.Save(); }
-            Orphans = Scanner.Orphans(L, Apps); LastScan = DateTime.Now;
+            Orphans = Scanner.Orphans(L, Apps); StartupItems = StartupList.Read(L); LastScan = DateTime.Now;
         }
 
         // ================================================================ v1.3: folder sizes (background, low priority, cached)
@@ -316,7 +318,9 @@ namespace HallowUninstall
             }) { IsBackground = true, Name = "remove" }.Start();
         }
         // removes the ticked findings (admin part through the helper - one prompt), records history, rescans
-        public void Remove(string title, List<Finding> chosen, bool restorePoint, Action<HistoryEntry> done)
+        public void Remove(string title, List<Finding> chosen, bool restorePoint, Action<HistoryEntry> done) { Remove(title, chosen, null, 0, restorePoint, done); }
+        // v1.4: offered = everything the page offered (what wasn't ticked is kept in History, with why - for the removal report)
+        public void Remove(string title, List<Finding> chosen, IList<Finding> offered, int protectedAc, bool restorePoint, Action<HistoryEntry> done)
         {
             if (chosen.Count == 0) return;
             Busy = true; Fire();
@@ -328,7 +332,7 @@ namespace HallowUninstall
                 catch (Exception e) { problem = "Removal stopped: " + Crash.NoPaths(e.Message); }
                 ui.BeginInvoke(new Action(() =>
                 {
-                    var entry = History.Record(plan, problem);
+                    var entry = History.Record(plan, problem, offered, chosen, protectedAc);
                     Busy = false; Fire(); done(entry); Rescan();
                 }));
             }) { IsBackground = true, Name = "remove" }.Start();
@@ -349,6 +353,76 @@ namespace HallowUninstall
                 }));
             }) { IsBackground = true, Name = "restore" }.Start();
         }
+        // ================================================================ v1.4: files back from the Recycle Bin (History)
+        // the bin items this app sent there for the entry (read now; matched by original path + time deleted)
+        public List<BinPick> BinPicks(HistoryEntry e)
+        {
+            List<BinItem> bin; try { bin = L.Bin == null ? new List<BinItem>() : L.Bin.Items(); } catch { bin = new List<BinItem>(); }
+            return BinRestore.Match(e, bin, p => L.Fs.DirExists(p) || L.Fs.FileExists(p), L.Env);
+        }
+        public void RestoreFiles(HistoryEntry e, List<BinPick> picks, Action<string> done)
+        {
+            var plan = BinRestore.Plan(e, picks, Paths.Backups);
+            if (plan.Steps.Count == 0) { done("Nothing to put back."); return; }
+            Busy = true; Fire();
+            new Thread(() =>
+            {
+                string problem = null;
+                try { problem = Remover.Run(plan, L, Launcher, HelperExe, null, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null); } catch (Exception x) { problem = Crash.NoPaths(x.Message); }
+                ui.BeginInvoke(new Action(() =>
+                {
+                    int ok = 0, bad = 0;
+                    foreach (var s in plan.Steps)
+                    {
+                        if (!s.Ok) { bad++; continue; }
+                        ok++; foreach (var i in e.InBin.Where(x => PathX.Same(x.Target, s.Target))) i.Back = true;
+                    }
+                    History.Save();
+                    Busy = false; Fire();
+                    var msg = ok > 0 ? Fmt.Count(ok, "item") + " back where " + (ok == 1 ? "it was" : "they were") + "." : null;
+                    if (bad > 0) msg = (msg == null ? "" : msg + " ") + Fmt.Count(bad, "item") + " couldn't be put back: " + string.Join("; ", plan.Steps.Where(s => !s.Ok).Select(s => PathX.Leaf(s.Target) + " - " + Crash.NoPaths(s.Error ?? "failed")).Take(3)) + ".";
+                    if (problem != null) msg = (msg == null ? "" : msg + " ") + problem;
+                    done(msg); Rescan();
+                }));
+            }) { IsBackground = true, Name = "unbin" }.Start();
+        }
+
+        // ================================================================ v1.4: the startup manager (on / off only - never deleted)
+        // changes: entry -> on (true) / off; one plan, one admin prompt for the machine-wide ones; done(what happened)
+        public void ApplyStartup(List<KeyValuePair<StartupEntry, bool>> changes, Action<string> done)
+        {
+            if (Busy) return;
+            var plan = StartupList.Plan(changes, Paths.Backups);
+            if (plan.Steps.Count == 0) { done("Nothing changed."); return; }
+            Busy = true; Fire();
+            Action<string> finish = problem =>
+            {
+                try { StartupItems = StartupList.Read(L); } catch { }
+                var on = plan.Steps.Count(s => s.Ok && s.On); var off = plan.Steps.Count(s => s.Ok && !s.On); var bad = plan.Steps.Where(s => !s.Ok).ToList();
+                var msg = StartupList.Summary(on, off);
+                if (on + off == 0) msg = "Nothing changed.";
+                if (bad.Count > 0) msg += " " + Fmt.Count(bad.Count, "change") + " didn't happen: " + string.Join("; ", bad.Select(s => s.Display + " - " + Crash.NoPaths(s.Error ?? "failed")).Take(3)) + ".";
+                if (problem != null) msg += " " + problem;
+                Busy = false; Fire(); done(msg);
+            };
+            if (SnapMode) { finish(null); return; }
+            new Thread(() =>
+            {
+                string problem = null;
+                try { problem = Remover.Run(plan, L, Launcher, HelperExe, null, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null); }
+                catch (Exception x) { problem = "It stopped: " + Crash.NoPaths(x.Message); }
+                if (problem != null && problem.StartsWith("The admin prompt was cancelled")) problem = "The admin prompt was cancelled - nothing for all users was changed.";
+                ui.BeginInvoke(new Action(() => finish(problem)));
+            }) { IsBackground = true, Name = "startup" }.Start();
+        }
+
+        // ================================================================ v1.4: the removal report (text, nothing that says who or which PC)
+        public string ReportText(IList<HistoryEntry> entries)
+        {
+            var test = SnapMode || Paths.TestMode;
+            return Report.Text(entries, L.Env, test ? "you" : Environment.UserName, test ? "DEMO-PC" : Environment.MachineName, test ? "Windows 11 (a made-up PC)" : Crash.WindowsVersion(), SnapMode ? Fmt.Now : DateTime.Now);
+        }
+
         public void OpenRecycleBin() { if (SnapMode || Paths.TestMode) return; try { Process.Start("explorer.exe", "shell:RecycleBinFolder"); } catch { } }
         public void OpenFolder(string dir) { if (SnapMode || Paths.TestMode) return; try { Directory.CreateDirectory(dir); Process.Start("explorer.exe", "\"" + dir + "\""); } catch { } }
 
@@ -387,20 +461,20 @@ namespace HallowUninstall
         public string Open(string page)
         {
             var p = string.IsNullOrEmpty(page) ? "installed" : page;
-            if (p != "installed" && p != "orphans" && p != "history" && p != "settings") return "unknown page";
+            if (p != "installed" && p != "orphans" && p != "startup" && p != "history" && p != "settings") return "unknown page";   // v1.4: startup
             if (Win == null) return "no window";
             Win.Go(p); Win.Bring(); return null;
         }
         public List<object> MenuItems()
         {
             Func<string, string, Dictionary<string, object>> it = (id, label) => new Dictionary<string, object> { { "id", id }, { "label", label } };
-            return new List<object> { it("installed", "Installed apps"), it("orphans", "Orphans (" + Orphans.Items.Count + ")"), it("history", "History"), new Dictionary<string, object> { { "id", "-" } }, it("rescan", "Rescan"), it("settings", "Settings") };
+            return new List<object> { it("installed", "Installed apps"), it("orphans", "Orphans (" + Orphans.Items.Count + ")"), it("startup", "Startup apps"), it("history", "History"), new Dictionary<string, object> { { "id", "-" } }, it("rescan", "Rescan"), it("settings", "Settings") };
         }
         public string Invoke(string id)
         {
             switch (id)
             {
-                case "installed": case "orphans": case "history": case "settings": return Open(id);
+                case "installed": case "orphans": case "startup": case "history": case "settings": return Open(id);
                 case "rescan": Rescan(); return null;
             }
             return "unknown item";
@@ -417,6 +491,7 @@ namespace HallowUninstall
                 { "antiCheatAdvanced", o.Advanced.Count }, { "antiCheatProtected", o.AntiCheatProtected },
                 { "systemDriversInfo", o.SystemDrivers.Count },   // v1.3: drivers in System32\drivers whose maker has no app here (shown only)
                 { "historyEntries", History.Entries.Count }, { "scanning", Scanning }, { "busy", Busy },
+                { "startupEntries", StartupItems.Count }, { "startupOff", StartupItems.Count(e => !e.Enabled) },   // v1.4: the startup manager (counts only)
                 { "bulkQueue", Batch == null ? 0 : Batch.Items.Count(i => !i.Finished && Busy) },   // v1.2: apps still to uninstall in a running batch
                 { "look", Look.IsLight ? "light" : "dark" }, { "lastCrash", Crash.Last().HasValue ? Family.Time(Crash.Last().Value) : null } });
         }

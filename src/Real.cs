@@ -20,7 +20,7 @@ namespace HallowUninstall
         public static Layers Make()
         {
             if (Paths.TestMode || Snap.On) throw new InvalidOperationException("Real layers are never used in test mode or --snap.");
-            return new Layers { Reg = new RealRegistry(), Fs = new RealFs(), Svc = new RealServices(), Tasks = new RealTasks(), Pkgs = new RealPackages(), Proc = new RealProcesses(), Env = EnvPaths.Real() };
+            return new Layers { Reg = new RealRegistry(), Fs = new RealFs(), Svc = new RealServices(), Tasks = new RealTasks(), Pkgs = new RealPackages(), Proc = new RealProcesses(), Env = EnvPaths.Real(), Bin = new RealBin() };
         }
     }
 
@@ -72,6 +72,26 @@ namespace HallowUninstall
         {
             string err; var code = new RealProcesses().Run(new ProcSpec { Exe = "reg.exe", Args = "import \"" + regFile + "\"", Hidden = true, TimeoutMs = 60000 }, null, out err);
             if (code != 0) throw new InvalidOperationException(err ?? "reg import failed");
+        }
+        // v1.4: the startup manager's StartupApproved values (the key is made if Windows hasn't yet)
+        public void Set(string key, string name, RegValue v)
+        {
+            var k = (key ?? "").TrimEnd('\\'); RegistryHive h;
+            if (k.StartsWith(@"HKLM\", StringComparison.OrdinalIgnoreCase)) h = RegistryHive.LocalMachine;
+            else if (k.StartsWith(@"HKCU\", StringComparison.OrdinalIgnoreCase)) h = RegistryHive.CurrentUser;
+            else throw new InvalidOperationException("not HKLM or HKCU");
+            using (var b = RegistryKey.OpenBaseKey(h, RegistryView.Registry64))
+            using (var sub = b.CreateSubKey(k.Substring(5), true))
+            {
+                if (sub == null) throw new InvalidOperationException("the key can't be opened");
+                switch (v.Kind)
+                {
+                    case RegKind.Binary: sub.SetValue(name, v.Bin ?? new byte[0], RegistryValueKind.Binary); break;
+                    case RegKind.DWord: sub.SetValue(name, unchecked((int)v.Num), RegistryValueKind.DWord); break;
+                    case RegKind.Expand: sub.SetValue(name, v.Str ?? "", RegistryValueKind.ExpandString); break;
+                    default: sub.SetValue(name, v.Str ?? "", RegistryValueKind.String); break;
+                }
+            }
         }
     }
 
@@ -348,9 +368,11 @@ namespace HallowUninstall
                 {
                     try
                     {
-                        string cmd = null, args = null;
-                        foreach (dynamic a in t.Definition.Actions) { if ((int)a.Type == 0) { cmd = a.Path; args = a.Arguments; break; } }
-                        l.Add(new TaskInfo { Path = t.Path, Command = cmd, Arguments = args, Enabled = t.Enabled });
+                        string cmd = null, args = null; bool logon = false;
+                        dynamic def = t.Definition;
+                        foreach (dynamic a in def.Actions) { if ((int)a.Type == 0) { cmd = a.Path; args = a.Arguments; break; } }
+                        try { foreach (dynamic tr in def.Triggers) { if ((int)tr.Type == 9) { logon = true; break; } } } catch { }   // TASK_TRIGGER_LOGON (v1.4)
+                        l.Add(new TaskInfo { Path = t.Path, Command = cmd, Arguments = args, Enabled = t.Enabled, AtLogon = logon });
                     }
                     catch { }
                 }
@@ -361,6 +383,8 @@ namespace HallowUninstall
         static void Split(string path, out string folder, out string name) { var i = path.LastIndexOf('\\'); folder = i <= 0 ? "\\" : path.Substring(0, i); name = path.Substring(i + 1); }
         public string Xml(string path) { try { string f, n; Split(path, out f, out n); dynamic s = Service(); return s.GetFolder(f).GetTask(n).Xml; } catch { return null; } }
         public void Delete(string path) { string f, n; Split(path, out f, out n); dynamic s = Service(); s.GetFolder(f).DeleteTask(n, 0); }
+        // v1.4: IRegisteredTask.Enabled - what Task Scheduler's own Enable / Disable does (the task and its XML stay)
+        public void SetEnabled(string path, bool on) { string f, n; Split(path, out f, out n); dynamic s = Service(); dynamic t = s.GetFolder(f).GetTask(n); t.Enabled = on; }
     }
 
     public class RealPackages : IPackages

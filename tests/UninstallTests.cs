@@ -61,6 +61,9 @@ namespace HallowUninstall.Tests
                 BulkOnePrompt();
                 BulkOnePromptWindow();
                 PipeAndStatus();
+                StartupManager();   // tests\StartupTests.cs (1.4)
+                RestoreFromBin();
+                RemovalReport();
                 CloseQuits();   // tests\QuitTests.cs (1.3.1: closing the window no longer crashes) - last: quitting stops the app's pipe
             }
             catch (Exception e) { fail++; Console.WriteLine("FAIL exception: " + e); }
