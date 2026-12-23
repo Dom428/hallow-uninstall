@@ -7,6 +7,28 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.5
+
+- **Right-click menu leftovers** (Orphans, and each app's leftovers): shell extensions - right-click menu handlers, drag-and-drop
+  handlers, Properties pages and copy hooks registered for files, folders, folder backgrounds, drives and the desktop (HKCU, HKLM and
+  the 32-bit `WOW6432Node` classes) - **whose DLL is gone**. A dead handler is High; its COM class (`CLSID\{...}`) is offered as well,
+  Medium (never ticked for you); a handler whose class isn't registered at all is Low; one whose DLL is missing while its app is still
+  installed is Medium ("repairing the app may be better"). After an uninstall, handlers whose DLL is in the app's folder are leftovers.
+  Removing one works like every key: a **.reg backup first**, then deleted, restorable from History. The removal step (in the helper
+  too) **checks again** that the DLL is still gone - or going to the Recycle Bin in the same removal - and never touches a handler whose
+  DLL is in Windows. Only those exact keys are ever allowed (one handler key, or one `CLSID\{guid}` key); every other part of `Classes`
+  stays off limits.
+- **Browser extensions left behind** (shown only): extensions in Chrome, Edge, Brave and Firefox profiles that an app put there through
+  the browsers' "external extension" registry keys and that app's entry or file is gone (or in an orphan folder), and extensions whose
+  **native helper program** is gone. After an uninstall: the ones that app installed or whose helper was in its folder. Each says
+  which browser and profile, and **Open in Chrome / Edge / Brave / Firefox** opens the browser's own extensions page (at that extension;
+  Firefox: Add-ons) to remove it there. **Hallow only reads the profiles - it never edits a browser's files.**
+- **Drivers in Windows' driver folder**: drivers with no signature of their own are now judged by the **Windows catalog that vouches
+  for them** (the catalog's verified signer; signed by Microsoft for a maker = the maker the file or its driver package names), and
+  each says **which device it was for** ("For: Pulse Studio USB Headset (MEDIA, oem57.inf)") - from Plug and Play (devices connected
+  now or before), else the INF in `Windows\INF` that copies it. Still shown only; anti-cheat and Windows' own never offered.
+- status.json: `orphanShellExtensions`, `browserExtensionsInfo` (counts only).
+
 ## What's new in 1.4
 
 - **Startup apps** (a new tab): everything that starts when you sign in - Run values in the registry (yours in HKCU, and all users'
@@ -228,7 +250,8 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 
 - **No install monitoring / tracing.** Revo's "traced" mode logs what an installer writes; Hallow only looks afterwards, by names, paths
   and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
-  shared DLLs) are not found - deliberately: `Classes` is never touched.
+  shared DLLs) are not found - deliberately: `Classes` is never touched, except (1.5) a dead shell extension's own handler key and COM
+  class key, after a .reg backup and only while its DLL is still gone.
 - **Bulk uninstall runs each app's own uninstaller.** The machine-wide ones share one admin prompt (1.3), and the leftover removal is one
   more - two in all for a batch, never one per app. Per-user and Store apps run as you. Uninstallers without a quiet mode still need you
   to click through them (their windows open from the elevated helper). Forced uninstall ("Skip to leftovers") never ticks anything, as
@@ -239,8 +262,15 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
   Roaming / Local / LocalLow, Documents, Start menu, Desktop).
 - **Store apps**: removed for your account only (not provisioned for new users); their install dates aren't shown; a name or publisher
   the manifest gives only as a resource Windows can't resolve stays as before (the package name / certificate ID).
-- **Drivers in `System32\drivers`** are shown only when their own signature can be verified offline; catalog-signed and unsigned ones
-  aren't judged, and a driver kept for a device that's unplugged right now can look unused. Hallow never removes them.
+- **Drivers in `System32\drivers`** are shown only when their own signature or (1.5) their Windows catalog can be verified offline; unsigned ones
+  aren't judged, and a driver kept for a device that's unplugged right now can look unused (1.5 names the device where Windows
+  remembers it). Hallow never removes them.
+- **Shell extensions** (1.5): only handlers for the common types (files, folders, folder backgrounds, drives, the desktop) are checked,
+  not per-file-type ones, icon overlays or the new Windows 11 menu's packaged handlers. A handler whose DLL is on a drive that isn't
+  there now isn't judged.
+- **Browser extensions** (1.5) are shown only - removing one is up to the browser. Only extensions an app put there through the
+  registry, or with a native helper, can be tied to an app; ones installed from a web store by an app's installer look like your own.
+  Chromium browsers other than Chrome, Edge and Brave aren't read.
 - **"Last used"** is only what UserAssist recorded (apps started from Start / Explorer / shortcuts); apps started by launchers or services
   show "-". "Unused" is an estimate.
 - **Orphan folders in ProgramData** are often data or licences of apps installed under a different name: they're Medium and never ticked.

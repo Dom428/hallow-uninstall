@@ -214,6 +214,7 @@ namespace HallowUninstall
                     if (have == null) { r.Items.Add(f); b.Owner[f.Id] = it.App.Id; }
                     else if (f.Confidence > have.Confidence) have.Confidence = f.Confidence;
                 }
+                foreach (var f in one.Browser) if (!r.Browser.Any(x => x.Id == f.Id)) r.Browser.Add(f);   // v1.5: shown only
             }
             // the same rule as one app: only high confidence is ticked; anti-cheat never
             foreach (var f in r.Items) f.Ticked = f.Confidence == Conf.High && f.AntiCheat == null;

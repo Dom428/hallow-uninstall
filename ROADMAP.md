@@ -1,6 +1,17 @@
 # Hallow Uninstall - roadmap
 
-## 1.4 (this version)
+## 1.5 (this version)
+- **Right-click menu leftovers**: shell extension handlers (context menu, drag-and-drop, Properties pages, copy hooks) for files, folders,
+  folder backgrounds, drives and the desktop whose DLL is gone (Orphans), or whose DLL is in an uninstalled app's folder (leftovers), and
+  their COM classes. .reg backup first; the removal step checks again that the DLL is still gone (or going to the bin in the same
+  removal); only one handler key or one `CLSID\{guid}` key is ever allowed; Windows' own never.
+- **Browser extensions left behind** (shown only): Chrome / Edge / Brave / Firefox profiles read (never written); extensions an app put
+  there through the external-extension registry keys whose app is gone, or whose native helper is gone; "Open in <browser>" goes to the
+  browser's own extensions page.
+- **Drivers**: catalog-signed ones judged by their catalog's verified signer (Microsoft for a maker: the file's or the driver package's
+  maker); the device each was for, from Plug and Play data or its INF.
+
+## 1.4
 - **Startup manager** (Startup tab): Run values (HKCU, HKLM 64 / 32-bit), the Startup folders (user, all users) and tasks that start at
   log on, with what each starts, its publisher and verified signer. Enable / disable only - never deleted: the `Explorer\StartupApproved`
   values Task Manager writes (so Task Manager and Settings agree), tasks through the Task Scheduler's Enabled; all-users entries and tasks
@@ -46,20 +57,21 @@
 - History with one-click registry restore; anti-cheat protection (Advanced only, never ticked).
 - Family: pipe, status.json (counts only), theme, crash reports, updater, --snap.
 
-## 1.5 - next
+## 1.6 - next
 - Re-create deleted services from their .reg backup without a restart (SCM `CreateService` from the backed-up values).
-- ~~Startup manager~~, ~~Restore files from the Recycle Bin~~, ~~removal report~~ - done in 1.4.
+- Shell extensions: per-file-type handlers (`.ext` / ProgIDs), icon overlay handlers, and Windows 11's packaged context-menu handlers.
+- ~~Startup manager~~, ~~Restore files from the Recycle Bin~~, ~~removal report~~ - done in 1.4; ~~browser and shell extensions~~,
+  ~~catalog-signed drivers and their devices~~ - done in 1.5.
 
 
 ## Later / ideas
 - Install tracing (snapshot before / after an installer) for exact leftovers - opt-in, as it needs to watch the whole disk and registry.
-- Browser extensions and shell extensions (context-menu handlers) left behind.
 - ~~A Hallow Hub card~~ - done (Hub has an Uninstall card).
 - Ask Hallow Shield whether an orphan driver is known-bad (if Shield grows a driver list).
-- Drivers in `System32\drivers`: also judge catalog-signed ones (the catalog's signer), and say which device a driver was for.
 
 ## Not planned
 - Permanent delete without the Recycle Bin.
-- Touching `HKCR` / `Classes`, Windows components, or anything under `\Microsoft\` tasks.
+- Touching `HKCR` / `Classes` (beyond a dead shell extension's own handler and class keys, 1.5), Windows components, or anything under `\Microsoft\` tasks.
+- Editing browser profiles (extensions are removed in the browser itself).
 - Removing anti-cheat automatically.
 - Removing drivers from `System32\drivers` (they stay shown only).

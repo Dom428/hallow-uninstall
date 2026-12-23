@@ -1,6 +1,15 @@
-HALLOW UNINSTALL 1.4 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.5 - removes apps completely, leftovers included
 
-WHAT'S NEW IN 1.4
+WHAT'S NEW IN 1.5
+- RIGHT-CLICK MENU LEFTOVERS: shell extensions (right-click menu handlers and the like) whose DLL is gone are found in Orphans
+  and after an uninstall. Removing one makes a .reg backup first (restorable from History), and Hallow checks again that its DLL
+  is still gone right before it deletes it. Windows' own are never touched.
+- BROWSER EXTENSIONS LEFT BEHIND (shown only): extensions in Chrome, Edge, Brave and Firefox that a removed app put there, or
+  whose helper program is gone. "Open in <browser>" takes you to the browser's own extensions page to remove it. Hallow never
+  changes your browsers' files.
+- DRIVERS: catalog-signed drivers are now judged by who signed their Windows catalog, and each driver says which device it was for.
+
+NEW IN 1.4
 - STARTUP APPS (new tab): everything that starts when you sign in - registry Run entries (yours and all users', 64- and 32-bit),
   the Startup folders and tasks that start at log on - with what each starts, who made it and whether its signature checks out.
   SWITCH THEM ON OR OFF, NEVER DELETED: off works exactly like Task Manager's Disable, so Task Manager and Settings show the same.

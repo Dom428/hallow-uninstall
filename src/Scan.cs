@@ -13,13 +13,15 @@ using System.Linq;
 
 namespace HallowUninstall
 {
-    public enum FindKind { Driver, Service, Task, Startup, Key, Folder, File, Shortcut }
+    public enum FindKind { Driver, Service, Task, Startup, Key, Folder, File, Shortcut, ShellExt, BrowserExt }   // v1.5: ShellExt (a dead right-click menu handler / its COM class), BrowserExt (shown only)
     public enum Conf { Low, Medium, High }
     public class Finding
     {
         public FindKind Kind; public string Target, ValueName, Title, Detail, Reason, Image, AntiCheat;
         public Conf Confidence; public bool Ticked, LoadsAtBoot; public long Size = -1;
         public string Signer; public bool InfoOnly;   // v1.3: a driver in System32\drivers - shown with who made it, never offered for removal
+        public string Device;                         // v1.5: the device a driver was for ("Corvid K90 Macro Keypad (Keyboard, oem42.inf)")
+        public string Browser, OpenExe, OpenArgs;     // v1.5: a browser extension: its browser, and how to open the browser's own extensions page
         public string Id { get { return Kind + "|" + Target + "|" + (ValueName ?? ""); } }
         public string KindLabel
         {
@@ -29,7 +31,7 @@ namespace HallowUninstall
                 {
                     case FindKind.Driver: return "Kernel driver"; case FindKind.Service: return "Service"; case FindKind.Task: return "Scheduled task";
                     case FindKind.Startup: return "Startup entry"; case FindKind.Key: return "Registry key"; case FindKind.Folder: return "Folder";
-                    case FindKind.Shortcut: return "Shortcut"; default: return "File";
+                    case FindKind.Shortcut: return "Shortcut"; case FindKind.ShellExt: return "Shell extension"; case FindKind.BrowserExt: return "Browser extension"; default: return "File";
                 }
             }
         }
@@ -43,6 +45,9 @@ namespace HallowUninstall
         // v1.3: drivers in Windows' own driver folder whose maker has no app here - SHOWN ONLY. Deliberately not in All: nothing here can
         // be ticked, planned or removed (and the removal step refuses Windows' files anyway).
         public List<Finding> SystemDrivers = new List<Finding>();
+        // v1.5: browser extensions an app that's gone put there, or whose helper program is gone - SHOWN ONLY (also not in All): removed in
+        // the browser itself, never by editing its profile
+        public List<Finding> Browser = new List<Finding>();
     }
 
     public static class Scanner
@@ -123,21 +128,36 @@ namespace HallowUninstall
                     f.Kind = FindKind.Startup; f.Target = key; f.ValueName = n; f.Title = n;
                     Place(r, f, null, apps, l.Fs);
                 }
+            // v1.5: right-click menu (shell extension) handlers whose DLL is gone
+            try { foreach (var f in ShellExts.Orphans(l, owned)) Place(r, f, null, apps, l.Fs); } catch { }
             Sort(r);
             try { r.SystemDrivers = SystemDrivers(l, apps); } catch { }
+            try { r.Browser = BrowserExts.Scan(l, orphanDirs, null); } catch { }   // v1.5: shown only
             return r;
         }
 
         // ================================================================ v1.3: drivers in System32\drivers whose maker has no app (shown only)
-        // A kernel driver whose .sys is in Windows' own driver folder, signed (embedded signature, verified) by someone other than
-        // Microsoft - or signed by Microsoft FOR a maker (Hardware Compatibility), then the maker its file names - with no installed app
-        // from that maker, and no device using it right now. Unsigned, catalog-signed and can't-tell files are left out: Hallow only
-        // says what it can show. Anti-cheat drivers are labelled as such. Nothing here is ever offered for removal.
+        // A kernel driver whose .sys is in Windows' own driver folder, signed by someone other than Microsoft - or signed by Microsoft FOR a
+        // maker (Hardware Compatibility), then the maker its file names (v1.5: or the provider its driver package names) - with no installed
+        // app from that maker, and no device using it right now. v1.5: a file with no signature of its own is judged by the Windows catalog
+        // that vouches for it (the catalog's verified signer), and each one says which device it was for (Plug and Play data, else its INF).
+        // Unsigned and can't-tell files are left out: Hallow only says what it can show. Anti-cheat drivers are labelled as such. Nothing
+        // here is ever offered for removal.
         public static List<Finding> SystemDrivers(Layers l, IList<InstalledApp> apps)
         {
             var r = new List<Finding>(); var env = l.Env;
             if (env.Windows == null) return r;
             var folder = Path.Combine(env.Windows, "System32", "drivers");
+            Dictionary<string, DeviceInfo> devices = null; Dictionary<string, string> infs = null;   // read once, only if a driver needs them
+            Func<ServiceInfo, string, DeviceInfo> device = (s, img) =>
+            {
+                if (devices == null) { try { devices = DriverInfo.Devices(l.Reg); } catch { devices = new Dictionary<string, DeviceInfo>(); } }
+                DeviceInfo d; if (devices.TryGetValue(s.Name, out d) && d.Name != null) return d;
+                if (infs == null) { try { infs = DriverInfo.ReadInfs(l); } catch { infs = new Dictionary<string, string>(); } }
+                DeviceInfo fi = null; try { fi = DriverInfo.FromInf(l, img, infs); } catch { }
+                if (d != null && fi != null) { fi.Provider = d.Provider ?? fi.Provider; fi.Inf = d.Inf ?? fi.Inf; fi.Class = d.Class ?? fi.Class; }
+                return fi ?? d;
+            };
             foreach (var s in l.Svc.All())
             {
                 if (!s.IsDriver) continue;
@@ -148,19 +168,23 @@ namespace HallowUninstall
                 var cnt = l.Reg.Get(@"HKLM\SYSTEM\CurrentControlSet\Services\" + s.Name + @"\Enum", "Count");
                 if (cnt != null && cnt.Num > 0) continue;
                 string signer; try { signer = l.Fs.Signer(img); } catch { signer = null; }
+                bool viaCat = false;
+                if (string.IsNullOrWhiteSpace(signer)) { try { signer = l.Fs.CatalogSigner(img); } catch { signer = null; } viaCat = !string.IsNullOrWhiteSpace(signer); }
                 if (string.IsNullOrWhiteSpace(signer)) continue;
-                string maker = signer; bool viaMs = false;
+                string maker = signer; bool viaMs = false; DeviceInfo dev = null; bool devRead = false;
                 if (IsMicrosoft(signer))
                 {
                     if (signer.IndexOf("Hardware Compatibility", IC) < 0) continue;   // Windows' own driver
                     string co; try { co = l.Fs.Company(img); } catch { co = null; }
+                    if (string.IsNullOrWhiteSpace(co) || IsMicrosoft(co)) { dev = device(s, img); devRead = true; co = dev == null ? null : dev.Provider; }   // v1.5: the driver package's provider
                     if (string.IsNullOrWhiteSpace(co) || IsMicrosoft(co)) continue;
                     maker = co.Trim(); viaMs = true;
                 }
                 if (MakerHasApp(maker, apps)) continue;
+                if (!devRead) dev = device(s, img);
                 var f = new Finding { Kind = FindKind.Driver, Target = s.Name, Title = string.IsNullOrEmpty(s.DisplayName) ? s.Name : s.DisplayName, Detail = img, Image = s.ImagePath,
-                    LoadsAtBoot = s.LoadsAtBoot, Confidence = Conf.Low, InfoOnly = true, Signer = maker };
-                f.Reason = (viaMs ? "made by " + maker + " (Microsoft signed it for them)" : "signed by " + maker) + ", and no app from " + maker + " is installed";
+                    LoadsAtBoot = s.LoadsAtBoot, Confidence = Conf.Low, InfoOnly = true, Signer = maker, Device = DriverInfo.Describe(dev) };
+                f.Reason = (viaMs ? "made by " + maker + " (Microsoft signed it for them" + (viaCat ? ", in its catalog)" : ")") : "signed by " + maker + (viaCat ? " (in its Windows catalog)" : "")) + ", and no app from " + maker + " is installed";
                 f.Reason += s.Start == 4 ? " - it's switched off (Disabled)" : s.LoadsAtBoot ? " - it loads at every start" : " - it loads only when something asks for it";
                 var ac = AntiCheat.ForService(s.Name, s.DisplayName, img);
                 if (ac != null) { f.AntiCheat = ac.Name; f.Reason = "anti-cheat (" + ac.Name + ") - games need it to start, leave it alone; " + f.Reason; }
@@ -399,6 +423,9 @@ namespace HallowUninstall
                 lnkFindings.Add(new Finding { Kind = FindKind.Folder, Target = dir, Title = PathX.Leaf(dir) + " (Start menu)", Detail = dir, Confidence = g.Any(x => x.Confidence == Conf.High) ? Conf.High : Conf.Medium, Reason = "the app's Start menu folder" });
             }
             foreach (var f in lnkFindings) Place(r, f, null, others, l.Fs);
+            // v1.5: right-click menu handlers whose DLL is in its folders; browser extensions it put there or whose helper was in its folder
+            try { foreach (var f in ShellExts.Leftovers(l, intoApp)) Place(r, f, null, others, l.Fs); } catch { }
+            try { r.Browser = BrowserExts.Scan(l, allFolders.Where(d => !othersOwn(d)).ToList(), app.Name); } catch { }
             foreach (var f in r.Items) f.Ticked = f.Confidence == Conf.High && f.AntiCheat == null;
             Sort(r);
             return r;

@@ -24,14 +24,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.4";
+        public const string Version = "1.5";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -490,6 +490,7 @@ namespace HallowUninstall
                 { "orphanTasksStartup", o.Items.Count(f => f.Kind == FindKind.Task || f.Kind == FindKind.Startup) },
                 { "antiCheatAdvanced", o.Advanced.Count }, { "antiCheatProtected", o.AntiCheatProtected },
                 { "systemDriversInfo", o.SystemDrivers.Count },   // v1.3: drivers in System32\drivers whose maker has no app here (shown only)
+                { "orphanShellExtensions", o.Items.Count(f => f.Kind == FindKind.ShellExt) }, { "browserExtensionsInfo", (o.Browser ?? new List<Finding>()).Count },   // v1.5 (counts only)
                 { "historyEntries", History.Entries.Count }, { "scanning", Scanning }, { "busy", Busy },
                 { "startupEntries", StartupItems.Count }, { "startupOff", StartupItems.Count(e => !e.Enabled) },   // v1.4: the startup manager (counts only)
                 { "bulkQueue", Batch == null ? 0 : Batch.Items.Count(i => !i.Finished && Busy) },   // v1.2: apps still to uninstall in a running batch
@@ -564,6 +565,7 @@ namespace HallowUninstall
                 o.WriteLine("orphan tasks: " + r.Items.Count(f => f.Kind == FindKind.Task) + ", startup entries: " + r.Items.Count(f => f.Kind == FindKind.Startup));
                 o.WriteLine("anti-cheat: advanced " + r.Advanced.Count + ", protected " + r.AntiCheatProtected);
                 o.WriteLine("drivers in System32\\drivers with no app from their maker (shown only): " + r.SystemDrivers.Count + " (anti-cheat " + r.SystemDrivers.Count(f => f.AntiCheat != null) + ")");
+                o.WriteLine("dead shell extensions: " + r.Items.Count(f => f.Kind == FindKind.ShellExt) + ", browser extensions left behind (shown only): " + r.Browser.Count + ", drivers with a device named: " + r.SystemDrivers.Count(f => f.Device != null));   // v1.5
                 if (folder != null) o.WriteLine("folder given: " + (l.Fs.DirExists(folder) ? "exists" : "missing") + ", detected as orphan: " + (r.All.Any(f => f.Kind == FindKind.Folder && PathX.Same(f.Target, folder)) ? "yes" : "no"));
                 if (list) foreach (var f in r.All) o.WriteLine("  " + f.KindLabel + " | " + f.Confidence + " | " + f.Target + (f.ValueName != null ? " | " + f.ValueName : "") + " | " + f.Reason);   // developer only: names and paths, to this console
                 return 0;

@@ -67,6 +67,7 @@ namespace HallowUninstall
         string ReadText(string path, int maxBytes);   // v1.3: a small text file (a Store app's manifest); null when missing or too big
         string Signer(string file);                   // v1.3: who signed it (an embedded, verified signature) - null when unsigned or can't tell
         string Company(string file);                  // v1.3: the maker its version info names (CompanyName) - null when none
+        string CatalogSigner(string file);            // v1.5: who signed the Windows catalog (.cat) that vouches for it, after Windows verified it - null when none
     }
 
     public class ServiceInfo
@@ -133,6 +134,7 @@ namespace HallowUninstall
         bool IsAdmin { get; }
         bool FullScreenGame { get; }                                // v1.2: a full-screen game (or anything full-screen) is running now
         List<string> RunningIn(IList<string> folders);              // v1.2: names of running programs started from these folders
+        string Open(string exe, string args);                       // v1.5: start a program without waiting (a browser's own extensions page); null = started
     }
 
     // The folders that matter. Real: this PC's; fake: made-up but realistic strings (nothing is touched).

@@ -67,6 +67,23 @@ namespace HallowUninstall
                     Make(out c, out w); glim = c.Apps.First(a => a.Id == Demo.GlimmerKey);
                     w.StartFlow(glim); w.FlowResult = Demo.SampleHistory("b", "Glimmer Photo 4", Demo.Today, false, false); w.FlowState = "done"; w.Go("uninstall");
                     Snap.Save(w, Path.Combine(dir, "uninstall-done-" + tag + ".png"), wide, h); Done(w);
+                    // v1.5: dead right-click menu handlers (two ticked), browser extensions left behind (shown only, Open), drivers with the
+                    // device they were for and catalog signers
+                    Make15(out c, out w); w.OrphanSysDrivers = true;
+                    foreach (var f in c.Orphans.Items.Where(x => x.Kind == FindKind.ShellExt && x.Confidence == Conf.High).Take(2)) w.OrphanTicks.Add(f.Id);
+                    w.HoverId = c.Orphans.Browser.Select(x => x.Id).FirstOrDefault(); w.Go("orphans");
+                    Snap.Save(w, Path.Combine(dir, "v15-orphans-full-" + tag + ".png"), wide, 0);
+                    if (wide == 1200)
+                    {
+                        var chosen15 = c.Orphans.All.Where(f => w.OrphanTicks.Contains(f.Id)).ToList();
+                        var d15 = new AskDialog(null, MainWindow.RemoveTitle(chosen15), MainWindow.RemoveWarning(chosen15), "Remove", true);
+                        Snap.Save(d15, Path.Combine(dir, "v15-confirm-remove-" + look + ".png"), 480, 0); d15.Close();
+                    }
+                    Done(w);
+                    Make15(out c, out w); glim = c.Apps.First(a => a.Id == Demo.GlimmerKey);
+                    AppUninstaller.Run(c.L, glim, false, null);
+                    w.StartFlow(glim); w.SetLeftovers(c.LeftoversOf(glim)); w.Go("uninstall");
+                    Snap.Save(w, Path.Combine(dir, "v15-uninstall-leftovers-full-" + tag + ".png"), wide, 0); Done(w);
                     // v1.2 forced uninstall: its uninstaller skipped, straight to the leftovers (nothing ticked)
                     Make(out c, out w); glim = c.Apps.First(a => a.Id == Demo.GlimmerKey);
                     w.StartForced(glim);
@@ -161,6 +178,14 @@ namespace HallowUninstall
         static void MakeStartup(out Controller c, out MainWindow w)
         {
             var world = Demo.Build(); Demo.AddStartup(world);
+            c = new Controller(FakeLayers.Make(world), new UninstallSettings(), true);
+            c.ScanNow(); c.LastScan = Demo.Today;
+            w = new MainWindow(c); c.Win = w;
+        }
+        // v1.5: the made-up PC with its shell extensions, browser profiles and more drivers (Demo.AddShellAndBrowsers / AddDrivers15)
+        static void Make15(out Controller c, out MainWindow w)
+        {
+            var world = Demo.Build(); Demo.AddShellAndBrowsers(world); Demo.AddDrivers15(world);
             c = new Controller(FakeLayers.Make(world), new UninstallSettings(), true);
             c.ScanNow(); c.LastScan = Demo.Today;
             w = new MainWindow(c); c.Win = w;

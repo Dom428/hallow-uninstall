@@ -62,7 +62,7 @@ namespace HallowUninstall
             var svc = items.Where(f => f.Kind == FindKind.Service || f.Kind == FindKind.Driver).ToList();
             var tasks = items.Where(f => f.Kind == FindKind.Task).ToList();
             var vals = items.Where(f => f.Kind == FindKind.Startup).ToList();
-            var keys = items.Where(f => f.Kind == FindKind.Key).ToList();
+            var keys = items.Where(f => f.Kind == FindKind.Key || f.Kind == FindKind.ShellExt).ToList();   // v1.5: a dead shell extension is a key too (backed up, then deleted)
             var files = items.Where(f => f.Kind == FindKind.Folder || f.Kind == FindKind.File || f.Kind == FindKind.Shortcut).ToList();
             // a key inside another chosen key goes with its parent
             keys = keys.Where(k => !keys.Any(o => o != k && k.Target.StartsWith(o.Target.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))).ToList();
@@ -180,7 +180,7 @@ namespace HallowUninstall
                 case Op.RestorePoint: return l.Proc.RestorePoint(s.Target);
                 case Op.ExportKey:
                 {
-                    if (!s.Target.StartsWith(@"HKLM\SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase) && Safety.CheckKey(s.Target) != null) return "refused: " + Safety.CheckKey(s.Target);
+                    if (!s.Target.StartsWith(@"HKLM\SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase) && Safety.CheckKey(s.Target) != null && ShellExts.CheckKey(s.Target) != null) return "refused: " + Safety.CheckKey(s.Target);
                     if (!InBackups(s.Backup, plan)) return "refused: the backup isn't in the backup folder";
                     if (!l.Reg.KeyExists(s.Target)) { exported.Add(s.Target); return null; }   // nothing to back up
                     var sb = new StringBuilder(); RegFile.ExportKey(l.Reg, s.Target, sb, 0);
@@ -230,7 +230,10 @@ namespace HallowUninstall
                 }
                 case Op.DeleteKey:
                 {
-                    var bad = Safety.CheckKey(s.Target); if (bad != null) return "refused: " + bad;
+                    var bad = Safety.CheckKey(s.Target);
+                    // v1.5: a shell extension's key - only while its DLL is still gone (or going to the Recycle Bin in this removal)
+                    if (bad != null && ShellExts.CheckKey(s.Target) == null) bad = ShellExts.Recheck(l, s.Target, plan);
+                    if (bad != null) return "refused: " + bad;
                     if (!exported.Contains(s.Target)) return "refused: not backed up first";
                     if (!l.Reg.KeyExists(s.Target)) return null;
                     l.Reg.DeleteKey(s.Target); return null;
@@ -240,7 +243,7 @@ namespace HallowUninstall
                     if (!InBackups(s.Target, plan) || !s.Target.EndsWith(".reg", StringComparison.OrdinalIgnoreCase) || !File.Exists(s.Target)) return "refused: not one of Hallow Uninstall's backups";
                     // only keys Hallow is allowed to remove may be written back (a tampered file can't write anywhere else)
                     foreach (var k in RegFile.Parse(File.ReadAllText(s.Target)))
-                        if (Safety.CheckKey(k.Key) != null && !k.Key.StartsWith(@"HKLM\SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase) && !Safety.RunKeys.Any(r => r.Equals(k.Key, StringComparison.OrdinalIgnoreCase)))
+                        if (Safety.CheckKey(k.Key) != null && !ShellExts.Within(k.Key) && !k.Key.StartsWith(@"HKLM\SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase) && !Safety.RunKeys.Any(r => r.Equals(k.Key, StringComparison.OrdinalIgnoreCase)))
                             return "refused: the backup writes outside the keys Hallow removes";
                     string err; int code = l.Proc.Run(new ProcSpec { Exe = "reg.exe", Args = "import \"" + s.Target + "\"", Hidden = true, TimeoutMs = 60000 }, null, out err);
                     return code == 0 ? null : (err ?? "reg import failed (" + code + ")");

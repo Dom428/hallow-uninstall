@@ -301,5 +301,110 @@ namespace HallowUninstall
             w.Tasks.Add(new TaskInfo { Path = @"\Microsoft\Windows\Shell\FamilySafetyMonitor", Command = @"%windir%\System32\wpcmon.exe", Enabled = true, AtLogon = true });
             w.Tasks.Add(new TaskInfo { Path = @"\Blender Asset Sync", Command = PF + @"\Blender Foundation\Blender 4.2\blender.exe", Arguments = "--background --python sync.py", Enabled = false, AtLogon = true });
         }
+
+        // ---- v1.5: right-click menu handlers (dead and alive), browser profiles with extensions an app left, catalog-signed drivers and
+        // the devices drivers were for. Kept out of Build() (as AddStartup) so the older tests' counts stay as they are.
+        public const string GlimmerClipperHost = "com.glimmerlabs.clipper";
+        // a Chrome-style extension id (32 letters a-p) for a made-up name
+        public static string ExtId(string name)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                var h = sha.ComputeHash(Encoding.UTF8.GetBytes(name)); var sb = new StringBuilder();
+                for (int i = 0; i < 16; i++) { sb.Append((char)('a' + (h[i] >> 4))); sb.Append((char)('a' + (h[i] & 15))); }
+                return sb.ToString();
+            }
+        }
+        static string Q(string s) { return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+        public static void AddShellAndBrowsers(FakeWorld w)
+        {
+            // ---- shell extensions
+            Action<string, string, string, string, string, RegValue> handler = (root, type, name, clsid, friendly, dll) =>
+            {
+                var hk = root + "\\" + type + @"\shellex\ContextMenuHandlers\" + name;
+                if (clsid == name) w.AddKey(hk); else w.SetValue(hk, "", RegValue.S(clsid));
+                if (dll == null) return;
+                var view = root.IndexOf("WOW6432Node", StringComparison.OrdinalIgnoreCase) >= 0 ? @"HKLM\SOFTWARE\WOW6432Node\Classes\CLSID\" : root.StartsWith("HKCU") ? @"HKCU\Software\Classes\CLSID\" : @"HKLM\SOFTWARE\Classes\CLSID\";
+                if (friendly != null) w.SetValue(view + clsid, "", RegValue.S(friendly));
+                w.SetValue(view + clsid + @"\InprocServer32", "", dll); w.SetValue(view + clsid + @"\InprocServer32", "ThreadingModel", RegValue.S("Apartment"));
+            };
+            const string LM = @"HKLM\SOFTWARE\Classes", CU = @"HKCU\Software\Classes", W32 = @"HKLM\SOFTWARE\WOW6432Node\Classes";
+            handler(LM, "*", "NimbusZip", "{A1B2C3D4-0000-4000-8000-00000000A001}", "NimbusZip Shell Extension", RegValue.S(PF + @"\NimbusZip\nzshell64.dll"));             // its DLL is gone
+            handler(LM, @"Directory\Background", "LumenPanel", "{A1B2C3D4-0000-4000-8000-00000000A002}", "Lumen Display Panel", RegValue.X(@"%ProgramFiles%\Lumen Display\lumenctx.dll"));   // gone (expand string)
+            handler(W32, "*", "OldPdfTool", "{A1B2C3D4-0000-4000-8000-00000000A003}", "Old PDF Tool", RegValue.S(PF86 + @"\OldPdf\pdfshell.dll"));                          // gone (32-bit apps)
+            handler(CU, "Directory", "{A1B2C3D4-0000-4000-8000-00000000A004}", "{A1B2C3D4-0000-4000-8000-00000000A004}", null, null);                                      // nothing registered for it
+            handler(LM, "*", "7-Zip", "{23170F69-40C1-278A-1000-000100020000}", "7-Zip Shell Extension", RegValue.S(PF + @"\7-Zip\7-zip.dll")); w.AddFile(PF + @"\7-Zip\7-zip.dll", 90000);   // works
+            handler(LM, "*", "Sharing", "{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}", null, RegValue.X(@"%SystemRoot%\system32\ntshrui.dll"));                                     // Windows' own (never)
+            handler(LM, "*", "ANotepad++64", "{B298D29A-A6ED-11DE-BA8C-A68E55D89593}", "ShellHandler for Notepad++ (64 bit)", RegValue.S(PF + @"\Notepad++\NppShell.dll"));   // missing, its app still installed
+            var gdir = PF + @"\Glimmer Labs\Glimmer Photo";
+            handler(LM, "*", "GlimmerEdit", "{A1B2C3D4-0000-4000-8000-00000000A005}", "Edit with Glimmer Photo", RegValue.S(gdir + @"\GlimmerShell.dll")); w.AddFile(gdir + @"\GlimmerShell.dll", 400000);   // a Glimmer leftover
+
+            // ---- browsers
+            Func<string, string, int, string, string> chromeExt = (id, name, loc, ver) => Q(id) + ":{\"location\":" + loc + ",\"path\":" + Q(id + "\\" + ver + "_0") + (name == null ? "" : ",\"manifest\":{\"name\":" + Q(name) + ",\"version\":" + Q(ver) + ",\"default_locale\":\"en\"}") + "}";
+            Action<string, string> text = (path, body) => { w.AddFile(path, body.Length); w.Texts[path] = body; };
+            var cud = LA + @"\Google\Chrome\User Data"; w.AddDir(cud);
+            text(cud + @"\Local State", "{\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Personal\"},\"Profile 1\":{\"name\":\"Work\"}}}}");
+            string nimbus = ExtId("Nimbus VPN Proxy"), blue = ExtId("BlueStacks Web Helper"), clip = ExtId("Glimmer Photo Clipper"), calm = ExtId("Calm Blocker"), pdf = ExtId("Chrome PDF Viewer"), sync = ExtId("PhotoSync Bridge");
+            text(cud + @"\Default\Preferences", "{\"extensions\":{\"settings\":{" + string.Join(",", new[] { chromeExt(calm, "Calm Blocker", 1, "1.62.0"), chromeExt(pdf, "Chrome PDF Viewer", 5, "1"), chromeExt(clip, "__MSG_appName__", 1, "2.1.0") }) + "}},\"browser\":{\"has_seen_welcome_page\":true}}");
+            text(cud + @"\Default\Secure Preferences", "{\"extensions\":{\"settings\":{" + string.Join(",", new[] { chromeExt(nimbus, "Nimbus VPN Proxy", 3, "4.0.2"), chromeExt(blue, "BlueStacks Web Helper", 3, "1.3"), chromeExt(sync, null, 1, "0.9.4") }) + "}}}");
+            text(cud + @"\Default\Extensions\" + clip + @"\2.1.0_0\_locales\en\messages.json", "{\"appName\":{\"message\":\"Glimmer Photo Clipper\",\"description\":\"name\"}}");
+            text(cud + @"\Default\Extensions\" + sync + @"\0.9.4_0\manifest.json", "{\"name\":\"PhotoSync Bridge\",\"version\":\"0.9.4\",\"manifest_version\":3}");
+            text(cud + @"\Profile 1\Preferences", "{\"extensions\":{\"settings\":{" + chromeExt(calm, "Calm Blocker", 1, "1.62.0") + "}}}");
+            w.SetValue(@"HKLM\SOFTWARE\WOW6432Node\Google\Chrome\Extensions\" + blue, "path", RegValue.S(PF + @"\BlueStacks_nxt\ext\helper.crx")); w.SetValue(@"HKLM\SOFTWARE\WOW6432Node\Google\Chrome\Extensions\" + blue, "version", RegValue.S("1.3"));
+            w.AddFile(PF + @"\BlueStacks_nxt\ext\helper.crx", 300000);
+            // native helpers: Glimmer's (in its folder - works while it's installed), PhotoSync's (its program is gone)
+            w.SetValue(@"HKCU\Software\Google\Chrome\NativeMessagingHosts\" + GlimmerClipperHost, "", RegValue.S(gdir + @"\clipper-host.json"));
+            text(gdir + @"\clipper-host.json", "{\"name\":\"" + GlimmerClipperHost + "\",\"description\":\"Glimmer clipper\",\"path\":\"clipper-host.exe\",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://" + clip + "/\"]}");
+            w.AddFile(gdir + @"\clipper-host.exe", 800000);
+            w.SetValue(@"HKCU\Software\Google\Chrome\NativeMessagingHosts\com.photosync.bridge", "", RegValue.S(LA + @"\PhotoSync\host.json"));
+            text(LA + @"\PhotoSync\host.json", "{\"name\":\"com.photosync.bridge\",\"path\":" + Q(LA + @"\PhotoSync\bridge.exe") + ",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://" + sync + "/\"]}");
+            w.SetValue(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe", "", RegValue.S(PF + @"\Google\Chrome\Application\chrome.exe")); w.AddFile(PF + @"\Google\Chrome\Application\chrome.exe", 3000000);
+            // Edge: a coupon add-on an app put there from a file that's gone
+            var eud = LA + @"\Microsoft\Edge\User Data"; w.AddDir(eud);
+            var coupon = ExtId("ShopSmart Coupons");
+            text(eud + @"\Default\Preferences", "{\"extensions\":{\"settings\":{" + chromeExt(coupon, "ShopSmart Coupons", 3, "7.1") + "}}}");
+            w.SetValue(@"HKLM\SOFTWARE\WOW6432Node\Microsoft\Edge\Extensions\" + coupon, "path", RegValue.S(PF86 + @"\ShopSmart\coupons.crx"));
+            w.AddFile(PF86 + @"\Microsoft\Edge\Application\msedge.exe", 3000000);
+            // Firefox: an add-on an app registered (its registry value is gone), and the user's own
+            var fp = AD + @"\Mozilla\Firefox\Profiles\k3v9x2qa.default-release";
+            text(fp + @"\extensions.json", "{\"schemaVersion\":36,\"addons\":[" +
+                "{\"id\":\"nimbus@nimbusvpn.example\",\"type\":\"extension\",\"location\":\"winreg-app-global\",\"version\":\"3.2\",\"active\":true,\"defaultLocale\":{\"name\":\"Nimbus VPN for Firefox\"}}," +
+                "{\"id\":\"calm@blocker.example\",\"type\":\"extension\",\"location\":\"app-profile\",\"version\":\"1.62.0\",\"active\":true,\"defaultLocale\":{\"name\":\"Calm Blocker\"}}," +
+                "{\"id\":\"formautofill@mozilla.org\",\"type\":\"extension\",\"location\":\"app-builtin\",\"version\":\"1.0\",\"active\":true,\"defaultLocale\":{\"name\":\"Form Autofill\"}}," +
+                "{\"id\":\"default-theme@mozilla.org\",\"type\":\"theme\",\"location\":\"app-builtin\",\"version\":\"1.4\"}]}");
+        }
+        public static void AddDrivers15(FakeWorld w)
+        {
+            var drv = @"C:\Windows\System32\drivers\";
+            Action<string, string, string, string> sys = (name, display, catSigner, company) =>
+            {
+                w.AddFile(drv + name + ".sys", 50000);
+                w.Services.Add(new ServiceInfo { Name = name, DisplayName = display, ImagePath = @"\SystemRoot\System32\drivers\" + name + ".sys", Type = 1, Start = 3 });
+                if (catSigner != null) w.CatalogSigners[drv + name + ".sys"] = catSigner;
+                if (company != null) w.Companies[drv + name + ".sys"] = company;
+                var sk = @"HKLM\SYSTEM\CurrentControlSet\Services\" + name; w.SetValue(sk, "ImagePath", RegValue.X(@"\SystemRoot\System32\drivers\" + name + ".sys")); w.SetValue(sk, "Type", RegValue.D(1)); w.SetValue(sk, "Start", RegValue.D(3));
+            };
+            sys("pulsefx", "Pulse Studio Audio Effects", "Pulse Acoustics Inc.", null);                                  // catalog-signed by its maker (no app): shown
+            sys("aurorargb", "Aurora RGB Controller", "Microsoft Windows Hardware Compatibility Publisher", null);       // catalog-signed by Microsoft for its maker (the package's provider): shown
+            sys("kbdinbox", "Keyboard Class Helper", "Microsoft Windows", "Microsoft Corporation");                     // Windows' own (catalog): never shown
+            // the devices they were for (Plug and Play: seen before, not connected now) and the driver packages' Class keys
+            const string E = @"HKLM\SYSTEM\CurrentControlSet\Enum\", CK = @"HKLM\SYSTEM\CurrentControlSet\Control\Class\";
+            var pk = E + @"USB\VID_1A2B&PID_0042\5&2c1f0a&0&3";
+            w.SetValue(pk, "Service", RegValue.S("pulsefx")); w.SetValue(pk, "DeviceDesc", RegValue.S("@oem57.inf,%pulse.desc%;Pulse Studio USB Headset")); w.SetValue(pk, "Class", RegValue.S("MEDIA"));
+            w.SetValue(pk, "Driver", RegValue.S(@"{4d36e96c-e325-11ce-bfc1-08002be10318}\0007"));
+            w.SetValue(CK + @"{4d36e96c-e325-11ce-bfc1-08002be10318}\0007", "ProviderName", RegValue.S("Pulse Acoustics")); w.SetValue(CK + @"{4d36e96c-e325-11ce-bfc1-08002be10318}\0007", "InfPath", RegValue.S("oem57.inf"));
+            var ak = E + @"ROOT\AURORA_RGB\0000";
+            w.SetValue(ak, "Service", RegValue.S("aurorargb")); w.SetValue(ak, "Class", RegValue.S("System")); w.SetValue(ak, "Driver", RegValue.S(@"{4d36e97d-e325-11ce-bfc1-08002be10318}\0042"));
+            w.SetValue(CK + @"{4d36e97d-e325-11ce-bfc1-08002be10318}\0042", "ProviderName", RegValue.S("Aurora Lighting")); w.SetValue(CK + @"{4d36e97d-e325-11ce-bfc1-08002be10318}\0042", "DriverDesc", RegValue.S("Aurora RGB Lighting Controller"));
+            w.SetValue(CK + @"{4d36e97d-e325-11ce-bfc1-08002be10318}\0042", "InfPath", RegValue.S("oem63.inf"));
+            var ck = E + @"HID\VID_2F1E&PID_0090&MI_01\7&1b2c3d4&0&0000";
+            w.SetValue(ck, "Service", RegValue.S("corvidhid")); w.SetValue(ck, "FriendlyName", RegValue.S("Corvid K90 Macro Keypad")); w.SetValue(ck, "Class", RegValue.S("Keyboard"));
+            // a driver with no device: the INF that copies it says what it's for
+            var inf = "; Nimbus VPN network filter\r\n[Version]\r\nSignature = \"$WINDOWS NT$\"\r\nClass = NetService\r\nProvider = %Nimbus%\r\nDriverVer = 05/02/2025,3.4.0.0\r\n\r\n" +
+                "[Manufacturer]\r\n%Nimbus% = Nimbus, NTamd64\r\n\r\n[Nimbus.NTamd64]\r\n%NimbusFlt.Desc% = Install, nimbus_flt ; the filter\r\n\r\n[SourceDisksFiles]\r\nnimbusflt.sys = 1\r\n\r\n" +
+                "[Strings]\r\nNimbus = \"Nimbus Networks\"\r\nNimbusFlt.Desc = \"Nimbus VPN Network Filter (NDIS)\"\r\n";
+            w.AddFile(@"C:\Windows\INF\oem12.inf", inf.Length); w.Texts[@"C:\Windows\INF\oem12.inf"] = inf;
+            w.AddFile(@"C:\Windows\INF\oem3.inf", 100); w.Texts[@"C:\Windows\INF\oem3.inf"] = "[Version]\r\nClass=Printer\r\n[SourceDisksFiles]\r\nprinter.dll=1\r\n";
+        }
     }
 }

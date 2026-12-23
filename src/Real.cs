@@ -195,6 +195,32 @@ namespace HallowUninstall
             }
             catch { return null; }
         }
+        // v1.5: a file with no signature of its own (most drivers): the Windows catalog (.cat) whose hash list holds it, the catalog verified
+        // by Windows (offline, no UI), then its signer - as Signer() names one. Read only. null when no catalog vouches for it.
+        readonly Dictionary<string, string> catSigners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public string CatalogSigner(string file)
+        {
+            try
+            {
+                if (!File.Exists(file)) return null;
+                var cat = Catalog.Of(file); if (cat == null || !File.Exists(cat)) return null;
+                string s; lock (catSigners) if (catSigners.TryGetValue(cat, out s)) return s;
+                s = null;
+                if (Trust.Verify(cat) == 0)
+                {
+                    var cms = new System.Security.Cryptography.Pkcs.SignedCms(); cms.Decode(File.ReadAllBytes(cat));
+                    var c = cms.SignerInfos.Count > 0 ? cms.SignerInfos[0].Certificate : null;
+                    if (c != null)
+                    {
+                        var cn = c.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
+                        s = cn != null && cn.IndexOf("Hardware Compatibility", StringComparison.OrdinalIgnoreCase) >= 0 ? cn : Trust.Org(c.Subject) ?? cn;
+                    }
+                }
+                lock (catSigners) catSigners[cat] = s;
+                return s;
+            }
+            catch { return null; }
+        }
         public string Company(string file)
         {
             try { var v = FileVersionInfo.GetVersionInfo(file).CompanyName; return string.IsNullOrWhiteSpace(v) ? null : v.Trim(); } catch { return null; }
@@ -245,6 +271,46 @@ namespace HallowUninstall
     }
 
     // v1.3: WinVerifyTrust for one file's embedded signature (read only: no UI, no revocation download)
+    // v1.5: which Windows catalog vouches for a file (CryptCATAdmin: the file's hash looked up in the system's catalog database). Read only.
+    public static class Catalog
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct CatalogInfo { public uint cbStruct; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string wszCatalogFile; }
+        [DllImport("wintrust.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CryptCATAdminAcquireContext2(out IntPtr admin, IntPtr subsystem, string hashAlgorithm, IntPtr strongHashPolicy, uint flags);
+        [DllImport("wintrust.dll", SetLastError = true)] static extern bool CryptCATAdminAcquireContext(out IntPtr admin, IntPtr subsystem, uint flags);
+        [DllImport("wintrust.dll", SetLastError = true)] static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr admin, IntPtr file, ref uint cbHash, byte[] hash, uint flags);
+        [DllImport("wintrust.dll", SetLastError = true)] static extern IntPtr CryptCATAdminEnumCatalogFromHash(IntPtr admin, byte[] hash, uint cbHash, uint flags, IntPtr prevCatInfo);
+        [DllImport("wintrust.dll", SetLastError = true)] static extern bool CryptCATCatalogInfoFromContext(IntPtr catInfo, ref CatalogInfo info, uint flags);
+        [DllImport("wintrust.dll")] static extern bool CryptCATAdminReleaseCatalogContext(IntPtr admin, IntPtr catInfo, uint flags);
+        [DllImport("wintrust.dll")] static extern bool CryptCATAdminReleaseContext(IntPtr admin, uint flags);
+        public static string Of(string file)
+        {
+            foreach (var alg in new[] { "SHA256", null })   // Windows 8+ catalogs use SHA-256; older ones SHA-1
+            {
+                IntPtr admin;
+                bool ok; try { ok = alg != null ? CryptCATAdminAcquireContext2(out admin, IntPtr.Zero, alg, IntPtr.Zero, 0) : CryptCATAdminAcquireContext(out admin, IntPtr.Zero, 0); } catch { continue; }
+                if (!ok) continue;
+                try
+                {
+                    using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        var h = fs.SafeFileHandle.DangerousGetHandle(); uint n = 0;
+                        CryptCATAdminCalcHashFromFileHandle2(admin, h, ref n, null, 0);
+                        if (n == 0 || n > 512) continue;
+                        var hash = new byte[n];
+                        if (!CryptCATAdminCalcHashFromFileHandle2(admin, h, ref n, hash, 0)) continue;
+                        var ci = CryptCATAdminEnumCatalogFromHash(admin, hash, n, 0, IntPtr.Zero);
+                        if (ci == IntPtr.Zero) continue;
+                        try { var info = new CatalogInfo { cbStruct = (uint)Marshal.SizeOf(typeof(CatalogInfo)) }; if (CryptCATCatalogInfoFromContext(ci, ref info, 0) && !string.IsNullOrEmpty(info.wszCatalogFile)) return info.wszCatalogFile; }
+                        finally { CryptCATAdminReleaseCatalogContext(admin, ci, 0); }
+                    }
+                }
+                catch { }
+                finally { CryptCATAdminReleaseContext(admin, 0); }
+            }
+            return null;
+        }
+    }
+
     public static class Trust
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -513,6 +579,12 @@ namespace HallowUninstall
                 finally { x.Dispose(); }
             }
             return l;
+        }
+        // v1.5: a browser opened at its own extensions page (started, not waited for)
+        public string Open(string exe, string args)
+        {
+            try { var p = Process.Start(new ProcessStartInfo(exe, args ?? "") { UseShellExecute = true }); if (p != null) p.Dispose(); return null; }
+            catch (Exception e) { return e.Message; }
         }
         public string RestorePoint(string description)
         {

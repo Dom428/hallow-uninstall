@@ -194,7 +194,8 @@ namespace HallowUninstall
             switch (k)
             {
                 case FindKind.Driver: return "microchip"; case FindKind.Service: return "gear"; case FindKind.Task: return "calendar-days"; case FindKind.Startup: return "rocket";
-                case FindKind.Key: return "list"; case FindKind.Shortcut: return "link"; case FindKind.File: return "file"; default: return "folder";
+                case FindKind.Key: return "list"; case FindKind.Shortcut: return "link"; case FindKind.File: return "file";
+                case FindKind.ShellExt: return "list-check"; case FindKind.BrowserExt: return "puzzle-piece"; default: return "folder";   // v1.5
             }
         }
         ScrollViewer Scroller(UIElement child) { var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = child, Focusable = false }; listScroll = sv; return sv; }
@@ -532,7 +533,9 @@ namespace HallowUninstall
         }
 
         // ================================================================ findings (orphans and leftovers share these rows)
-        UIElement FindingRow(Finding f, HashSet<string> ticks, Action changed)
+        UIElement FindingRow(Finding f, HashSet<string> ticks, Action changed) { return FindingRow(f, ticks, changed, null); }
+        // v1.5: action = a button under the chip (a browser extension's "Open in Chrome")
+        UIElement FindingRow(Finding f, HashSet<string> ticks, Action changed, Button action)
         {
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -553,20 +556,24 @@ namespace HallowUninstall
             line1.Children.Add(T(f.Title ?? f.Target, 13, "Text", FontWeights.SemiBold));
             var kl = Muted("  " + f.KindLabel + (f.Size > 0 ? "  ·  " + Fmt.Size(f.Size) : "")); line1.Children.Add(kl);
             txt.Children.Add(line1);
-            var det = Muted(f.Kind == FindKind.Startup ? f.Target + "  ›  " + f.ValueName + (f.Detail != null ? "  =  " + f.Detail : "") : f.Kind == FindKind.Service || f.Kind == FindKind.Driver ? f.Target + "  ›  " + f.Detail : f.Kind == FindKind.Shortcut ? f.Target + "  ›  " + f.Detail : f.Detail ?? f.Target);
+            var det = Muted(f.Kind == FindKind.Startup ? f.Target + "  ›  " + f.ValueName + (f.Detail != null ? "  =  " + f.Detail : "") : f.Kind == FindKind.Service || f.Kind == FindKind.Driver || f.Kind == FindKind.ShellExt ? f.Target + "  ›  " + f.Detail : f.Kind == FindKind.Shortcut ? f.Target + "  ›  " + f.Detail : f.Detail ?? f.Target);
             det.ToolTip = det.Text; det.Margin = new Thickness(0, 1, 0, 0); txt.Children.Add(det);
+            if (f.Device != null) { var dv = Muted("For: " + f.Device); dv.Foreground = Ui.Res("Text"); dv.ToolTip = dv.Text; dv.Margin = new Thickness(0, 2, 0, 0); txt.Children.Add(dv); }   // v1.5: the device a driver was for
             var why = Wrap(Cap(f.Reason), f.AntiCheat != null ? "Text" : "Muted"); why.FontSize = 11.5; why.Margin = new Thickness(0, 3, 0, 0);
             if (f.AntiCheat != null) why.Foreground = Pal.B("#FFB060");
             txt.Children.Add(why);
             Grid.SetColumn(txt, 2); g.Children.Add(txt);
-            var chip = ConfChip(f); chip.VerticalAlignment = VerticalAlignment.Top; Grid.SetColumn(chip, 3); g.Children.Add(chip);
+            var chip = ConfChip(f); chip.VerticalAlignment = VerticalAlignment.Top; chip.HorizontalAlignment = HorizontalAlignment.Right;
+            var right = new StackPanel { VerticalAlignment = VerticalAlignment.Top }; right.Children.Add(chip);
+            if (action != null) { action.Margin = new Thickness(0, 8, 0, 0); action.HorizontalAlignment = HorizontalAlignment.Right; right.Children.Add(action); }
+            Grid.SetColumn(right, 3); g.Children.Add(right);
             // v1.1: no frame - ticked rows wear the selection tint, anti-cheat ones a faint red, the rest a soft hover
             Brush rest = ticks.Contains(f.Id) ? Ui.Res("SelBg") : f.AntiCheat != null ? (Brush)Pal.Tint(0x1C, "#E05A64") : Brushes.Transparent;
             var row = HoverRow(g, f.Id, () => rest); row.Padding = new Thickness(12, 10, 12, 10); row.Margin = new Thickness(0, 0, 0, 2);
             return row;
         }
         static string Cap(string s) { return string.IsNullOrEmpty(s) ? s : char.ToUpperInvariant(s[0]) + s.Substring(1) + (s.EndsWith(".") ? "" : "."); }
-        static readonly string[][] Groups = { new[] { "Drivers and services", "Driver,Service" }, new[] { "Scheduled tasks", "Task" }, new[] { "Startup entries", "Startup" }, new[] { "Registry keys", "Key" }, new[] { "Folders and files", "Folder,File" }, new[] { "Shortcuts", "Shortcut" } };
+        static readonly string[][] Groups = { new[] { "Drivers and services", "Driver,Service" }, new[] { "Scheduled tasks", "Task" }, new[] { "Startup entries", "Startup" }, new[] { "Registry keys", "Key" }, new[] { "Right-click menu (shell extensions)", "ShellExt" }, new[] { "Folders and files", "Folder,File" }, new[] { "Shortcuts", "Shortcut" } };
         void AddGroups(StackPanel sp, IList<Finding> items, HashSet<string> ticks, Action changed)
         {
             foreach (var gdef in Groups)
@@ -613,7 +620,7 @@ namespace HallowUninstall
         {
             var parts = new List<string>();
             int files = chosen.Count(f => f.Kind == FindKind.Folder || f.Kind == FindKind.File || f.Kind == FindKind.Shortcut);
-            int keys = chosen.Count(f => f.Kind == FindKind.Key || f.Kind == FindKind.Startup);
+            int keys = chosen.Count(f => f.Kind == FindKind.Key || f.Kind == FindKind.Startup || f.Kind == FindKind.ShellExt);
             int svc = chosen.Count(f => f.Kind == FindKind.Driver || f.Kind == FindKind.Service);
             int tasks = chosen.Count(f => f.Kind == FindKind.Task);
             if (files > 0) parts.Add(Fmt.Count(files, "folder / file") + " go to the Recycle Bin");
@@ -634,12 +641,13 @@ namespace HallowUninstall
             var bar = RemoveBar(chosen.Count == 0 ? "Remove selected" : "Remove selected (" + chosen.Count + ")", chosen.Count, OrphanRestore, v => OrphanRestore = v, () => RemoveOrphans(), null);
             DockPanel.SetDock(bar, Dock.Bottom); dock.Children.Add(bar);
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-            sp.Children.Add(Header("Orphans Windows forgot", "Things an app left behind - or that Windows lost track of: folders no installed app owns, drivers and services that still load from them, tasks and startup entries pointing at missing files. Nothing is ticked for you.",
+            sp.Children.Add(Header("Orphans Windows forgot", "Things an app left behind - or that Windows lost track of: folders no installed app owns, drivers and services that still load from them, tasks and startup entries pointing at missing files, right-click menu handlers whose DLL is gone. Nothing is ticked for you.",
                 Ui.Ghost("Tick all high-confidence", null, () => { foreach (var f in r.Items.Where(x => x.Confidence == Conf.High)) OrphanTicks.Add(f.Id); Rebuild(); }),
                 Ui.Ghost("Untick all", null, () => { OrphanTicks.Clear(); Rebuild(); })));
             if (r.Items.Count == 0) sp.Children.Add(Ui.Card(Wrap(C.Scanning ? "Looking..." : "Nothing found - Windows hasn't lost track of anything.", "Muted")));
             AddGroups(sp, r.Items, OrphanTicks, Rebuild);
             sp.Children.Add(AdvancedSection(r, OrphanTicks, OrphanAdvanced, v => { OrphanAdvanced = v; Rebuild(); }, Rebuild));
+            sp.Children.Add(BrowserSection(r));   // v1.5
             sp.Children.Add(SystemDriversSection(r));
             dock.Children.Add(Scroller(sp));
             return dock;
@@ -666,6 +674,38 @@ namespace HallowUninstall
             if (OrphanSysDrivers) { var none = new HashSet<string>(); foreach (var f in list) sp.Children.Add(FindingRow(f, none, null)); }
             return sp;
         }
+        // v1.5: browser extensions an app that's gone put there, or whose helper program is gone - shown only; "Open in <browser>" goes to
+        // the browser's own extensions page, where you remove it. Hallow never edits a browser's profile.
+        UIElement BrowserSection(ScanResult r)
+        {
+            var sp = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var list = r == null || r.Browser == null ? new List<Finding>() : r.Browser;
+            if (list.Count == 0) return sp;
+            var hl = new StackPanel();
+            var t = new StackPanel { Orientation = Orientation.Horizontal };
+            t.Children.Add(Ic("puzzle-piece", 14, Ui.Res("Muted"))); t.Children.Add(T("  Browser extensions left behind  ·  " + list.Count, 13, "Text", FontWeights.SemiBold));
+            hl.Children.Add(t);
+            var w = Wrap("Extensions an app put into your browser that the app no longer looks after, or that need a helper program that's gone. Remove them in the browser itself: Open takes you to its extensions page. Hallow only reads your browsers' profiles - it never changes them.", "Muted");
+            w.FontSize = 11.5; w.Margin = new Thickness(0, 3, 12, 0); hl.Children.Add(w);
+            sp.Children.Add(new Border { Child = hl, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
+            var none = new HashSet<string>();
+            foreach (var f in list)
+            {
+                var ff = f;
+                var b = Ui.Ghost("Open in " + f.Browser, f.OpenExe == null ? f.Browser + " wasn't found - open it and go to " + f.OpenArgs : "Opens " + f.Browser + "'s extensions page" + (f.Browser == "Firefox" ? "" : " at this extension"), () => OpenExtension(ff));
+                AutomationName(b, "Open " + f.Title + " in " + f.Browser);
+                sp.Children.Add(FindingRow(f, none, null, b));
+            }
+            return sp;
+        }
+        public void OpenExtension(Finding f)
+        {
+            var err = BrowserExts.Open(C.L, f);
+            if (err != null && !C.SnapMode && !Paths.TestMode) AskDialog.Tell(this, "Couldn't open " + f.Browser, err);
+            LastOpenError = err;
+        }
+        public string LastOpenError;   // v1.5 tests: what Open said
+
         public void RemoveOrphans()
         {
             var chosen = C.Orphans.All.Where(f => OrphanTicks.Contains(f.Id)).ToList();
@@ -791,6 +831,7 @@ namespace HallowUninstall
                     sp.Children.Add(Ui.Card(hc));
                     AddGroups(sp, r.Items, FlowTicks, Rebuild);
                     sp.Children.Add(AdvancedSection(r, FlowTicks, FlowAdvanced, v => { FlowAdvanced = v; Rebuild(); }, Rebuild));
+                    sp.Children.Add(BrowserSection(r));   // v1.5
                     break;
                 }
                 case "removing":
@@ -1082,6 +1123,7 @@ namespace HallowUninstall
             }
             if (clean.Count > 0) { var c = Ui.Small("Nothing left behind that Hallow can find: " + string.Join(", ", clean) + "."); c.Margin = new Thickness(12, 16, 12, 0); sp.Children.Add(c); }
             sp.Children.Add(AdvancedSection(r, BulkTicks, BulkAdvanced, v => { BulkAdvanced = v; Rebuild(); }, Rebuild));
+            sp.Children.Add(BrowserSection(r));   // v1.5
             dock.Children.Add(Scroller(sp));
             return dock;
         }

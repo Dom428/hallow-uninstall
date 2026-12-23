@@ -46,6 +46,8 @@ namespace HallowUninstall
         public int Walked;                                     // v1.3: folders walked for sizes (tests: the cache spares walks)
         public List<FakeBinItem> Bin = new List<FakeBinItem>(); // v1.4: the (fake) Recycle Bin's items - what Recycle took, to put back
         public string FailBinRestore;                          // tests: make putting back from the bin fail
+        public Dictionary<string, string> CatalogSigners = new Dictionary<string, string>();   // v1.5: file -> who signed the catalog that vouches for it
+        public List<string> Opened = new List<string>();       // v1.5: programs "started" without waiting (a browser's extensions page)
 
         static readonly StringComparer IC = StringComparer.OrdinalIgnoreCase;
         public void Normalize()
@@ -59,6 +61,7 @@ namespace HallowUninstall
             Companies = new Dictionary<string, string>(Companies ?? new Dictionary<string, string>(), IC); Resources = new Dictionary<string, string>(Resources ?? new Dictionary<string, string>(), IC);
             if (Junctions == null) Junctions = new List<string>();
             if (Bin == null) Bin = new List<FakeBinItem>();
+            CatalogSigners = new Dictionary<string, string>(CatalogSigners ?? new Dictionary<string, string>(), IC); if (Opened == null) Opened = new List<string>();
         }
         // v1.4: a made-up item in the Recycle Bin (tests and --snap): deleted at that time (UTC), from that path
         public FakeBinItem AddToBin(string original, DateTime deletedUtc, bool dir)
@@ -196,6 +199,7 @@ namespace HallowUninstall
         }
         public string ReadText(string path, int maxBytes) { string t; return W.Texts.TryGetValue(N(path), out t) && t.Length <= maxBytes ? t : null; }
         public string Signer(string file) { string t; return W.Signers.TryGetValue(N(file), out t) ? t : null; }
+        public string CatalogSigner(string file) { string t; return W.CatalogSigners.TryGetValue(N(file), out t) ? t : null; }
         public string Company(string file) { string t; return W.Companies.TryGetValue(N(file), out t) ? t : null; }
         public List<string> Files(string path) { var p = N(path); return W.Files.Keys.Where(f => Child(f, p)).ToList(); }
         public List<string> FilesDeep(string path, string ext, int max)
@@ -325,6 +329,7 @@ namespace HallowUninstall
             return 0;
         }
         public string RestorePoint(string description) { if (!W.Admin) return "needs admin"; W.Log.Add("restore-point " + description); return null; }
+        public string Open(string exe, string args) { W.Opened.Add((exe + " " + args).Trim()); return null; }
         public bool FullScreenGame { get { return W.FullScreen; } }
         public List<string> RunningIn(IList<string> folders)
         {
