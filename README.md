@@ -7,6 +7,32 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.6
+
+- **Phone** (a new tab): clean up an **Android phone over USB**. It lists the apps on the phone with a readable name (well-known apps;
+  others show their package name), **when each was last opened**, who installed it, and marks *Bloatware* (a small list of carrier, maker
+  and app-installer packages, by exact name - and apps those installers put there), *Long unopened*, *Turned off* and *Built in*. Search,
+  filters, sort. Nothing is ticked for you.
+  - **Apps you installed can be removed. Built-in apps can only be turned off** (`pm disable-user`), and **Turn on** undoes it.
+    Uninstalling a built-in app only rolls it back to its factory version - and a factory-fresh carrier app manager starts installing
+    junk again. Only built-in apps on Hallow's list of ones a phone runs fine without are offered; the rest are shown, locked.
+  - **Never offered**: your home screen, keyboard, phone, messages and other default apps, device admins, accessibility apps that are
+    on, parts the phone needs, and Hallow apps. If the phone doesn't say which those are, the page is look-only. Apps for money, saved
+    logins, sign-in codes or work say what to check first.
+  - The confirmation lists every app by name; then one at a time, checking on the phone after each, with a **report**. The phone's list
+    of apps is compared with the one from before, and **anything new that appeared is shown with who installed it** ("Check again" a few
+    minutes later: some installers take their time).
+  - "Not opened since <date>" means just that: the phone's own record starts there. Hallow never says "never used".
+  - It uses **adb**, Google's own tool, from a copy already on this PC (chosen in Settings, the PATH, or Android Studio's SDK folders).
+    Hallow doesn't include or download it - without one, the page explains where to get it. Nothing touches adb until you press "Look
+    for a phone", and if another program is using a different version of adb, Hallow doesn't start its own (that would cut it off).
+- **Watch an install** (the "..." menu, only when you ask): Hallow notes what's there, you run the installer, press Finish, and what
+  appeared is remembered for that app - folders in Program Files, ProgramData and AppData, services, tasks, startup entries, Start menu
+  shortcuts. When you uninstall the app, whatever is still there is offered with its leftovers, through the same safety checks, the
+  Recycle Bin and `.reg` backups. **"It appeared at the same time" isn't proof**, so anything found only this way is never ticked and
+  says so. Only two lists are read; nothing runs in between, and nothing is changed. The notes stay on this PC (Settings > Forget them).
+- Switches, tabs and option buttons work for screen readers and other accessibility tools.
+
 ## What's new in 1.5
 
 - **Right-click menu leftovers** (Orphans, and each app's leftovers): shell extensions - right-click menu handlers, drag-and-drop
@@ -225,7 +251,7 @@ This app deletes things, so:
 ## Family
 
 - Pipe `HallowFamily.Uninstall.<user>` (this user only, never the network) and `HallowUninstall.exe --cmd <line>`:
-  `ping`, `status`, `open [installed|orphans|startup|history|settings]`, `menu`, `invoke <id>` (installed / orphans / startup / history / rescan /
+  `ping`, `status`, `open [installed|orphans|startup|phone|history|settings]`, `menu`, `invoke <id>` (installed / orphans / startup / phone / history / rescan /
   settings), `quit` (refused with `error busy removing` while an uninstall or removal runs).
 - `status.json` in `%APPDATA%\HallowUninstall`: counts and states only - `installedApps`, `storeApps`, `orphans`, `orphanFolders`,
   `orphanDriversServices`, `orphanTasksStartup`, `antiCheatAdvanced`, `antiCheatProtected`, `historyEntries`, `scanning`, `busy`, `bulkQueue`
@@ -248,8 +274,9 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 
 ## Honest limits (vs Revo Uninstaller / Bulk Crap Uninstaller)
 
-- **No install monitoring / tracing.** Revo's "traced" mode logs what an installer writes; Hallow only looks afterwards, by names, paths
-  and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
+- **Watching an install is before / after, not tracing.** Revo's "traced" mode logs what an installer writes. Hallow compares two lists
+  (1.6, when you ask for it): top-level folders, services, tasks, startup entries and shortcuts - not registry settings keys or files
+  inside folders that were there already. Otherwise it looks afterwards, by names, paths and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
   shared DLLs) are not found - deliberately: `Classes` is never touched, except (1.5) a dead shell extension's own handler key and COM
   class key, after a .reg backup and only while its DLL is still gone.
 - **Bulk uninstall runs each app's own uninstaller.** The machine-wide ones share one admin prompt (1.3), and the leftover removal is one
@@ -258,6 +285,9 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
   Windows still lists the app.
 - **Measured sizes** are what's in the app's folder (and a Store app's data folder) - not its settings elsewhere, and nothing behind a
   junction; an app with no known folder stays "-".
+- **Phones (1.6)**: Android over USB only, one phone at a time, the phone's main user only (a copy in Secure Folder or a work profile
+  stays). "Last opened" is the phone's own count. There's no undo for a removed app: install it again from its store. Turning an app
+  off can be undone by a phone update.
 - **No deep file search** of the whole disk; only the usual places (Program Files x2, `AppData\Local\Programs`, ProgramData, AppData
   Roaming / Local / LocalLow, Documents, Start menu, Desktop).
 - **Store apps**: removed for your account only (not provisioned for new users); their install dates aren't shown; a name or publisher
@@ -293,7 +323,7 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 
 ```powershell
 .\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
-tests\UninstallTests.exe  # 461 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
+tests\UninstallTests.exe  # 639 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
 .\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 860 px (the minimum), plus the confirmation dialogs, from a made-up PC (Demo.cs)
 .\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
 ```

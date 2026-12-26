@@ -154,11 +154,66 @@ namespace HallowUninstall
                         }
                         Done(w);
                     }
+                    // v1.6 the Phone page, on a made-up phone (PhoneFakes.cs): each state, the list, both kinds ticked, the confirmation, done
+                    PhoneSnaps(dir, tag, look, wide, h);
+                    WatchSnaps(dir, tag, look, wide, h);
                     // Settings
                     Make(out c, out w); w.Go("settings");
                     Snap.Save(w, Path.Combine(dir, "settings-" + tag + ".png"), wide, h); Done(w);
                 }
             }
+        }
+        // a made-up installer: the app, plus things named nothing like it - and a folder another program made meanwhile
+        public static void WatchedInstall(FakeWorld w)
+        {
+            var dir = @"C:\Program Files\Orchard Studio"; w.AddFile(dir + @"\orchard.exe", 90000000); w.AddFile(dir + @"\unins000.exe", 900000);
+            var key = w.AddApp("HKLM", "OrchardStudio", "Orchard Studio", "Orchard Software", "2.0", dir, "\"" + dir + "\\unins000.exe\"", 90000, "20261222");
+            w.AddFile(@"C:\ProgramData\osrt-cache\index.bin", 48000000); w.AddFile(@"C:\Users\you\AppData\Local\QuillUpdater\log.txt", 4000);
+            w.Tasks.Add(new TaskInfo { Path = @"\osrt-refresh", Command = @"C:\ProgramData\osrt-cache\refresh.exe", Enabled = true });
+            w.SetValue(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "osrt", RegValue.S("\"" + dir + "\\orchard.exe\" --tray"));
+            w.Effects[dir + @"\unins000.exe"] = new FakeEffect { Keys = { key }, Files = { dir + @"\orchard.exe", dir + @"\unins000.exe" }, Dirs = { dir } };
+        }
+        static void WatchSnaps(string dir, string tag, string look, int wide, double h)
+        {
+            Controller c; MainWindow w; Make(out c, out w); w.StartWatch(); w.Go("installed"); Snap.Save(w, Path.Combine(dir, "watch-" + tag + ".png"), wide, h);
+            if (wide == 1200) { var d = new AskDialog(null, MainWindow.WatchTitle, MainWindow.WatchText, "Start watching", false); Snap.Save(d, Path.Combine(dir, "watch-confirm-" + look + ".png"), 480, 0); d.Close(); }
+            WatchedInstall(FakeLayers.WorldOf(c.L)); c.FinishWatch(); w.Go("installed"); Snap.Save(w, Path.Combine(dir, "watch-finished-" + tag + ".png"), wide, h);
+            c.Message = null; w.Go("settings"); Snap.Save(w, Path.Combine(dir, "settings-full-" + tag + ".png"), wide, 0);
+            var a = c.Apps.First(x => x.Name == "Orchard Studio"); AppUninstaller.Run(c.L, a, false, null); w.StartFlow(a); w.SetLeftovers(c.LeftoversOf(a)); w.Go("uninstall");
+            Snap.Save(w, Path.Combine(dir, "watch-leftovers-" + tag + ".png"), wide, h); Done(w);
+        }
+        static void MakePhone(FakePhone p, out Controller c, out MainWindow w)
+        {
+            var world = Demo.Build(); world.Phone = p;
+            c = new Controller(FakeLayers.Make(world), new UninstallSettings(), true);
+            c.ScanNow(); c.LastScan = Demo.Today;
+            w = new MainWindow(c); c.Win = w; w.Go("phone");
+        }
+        static void PhoneSnaps(string dir, string tag, string look, int wide, double h)
+        {
+            Controller c; MainWindow w; var now = Fmt.Now; Fmt.Now = new DateTime(2026, 12, 26, 10, 15, 0);
+            MakePhone(FakeAdb.Demo(), out c, out w); Snap.Save(w, Path.Combine(dir, "phone-start-" + tag + ".png"), wide, h);
+            c.Phone.Look(); Snap.Save(w, Path.Combine(dir, "phone-list-" + tag + ".png"), wide, h);
+            foreach (var p in new[] { "com.hulu.plus", "com.paypal.android.p2pmobile", "com.x8bit.bitwarden", "com.LogiaGroup.LogiaDeck", "com.samsung.android.app.spage" }) w.PhoneTicks.Add(p);
+            w.Go("phone"); Snap.Save(w, Path.Combine(dir, "phone-list-full-" + tag + ".png"), wide, 0);
+            if (wide == 1200)
+            {
+                var l = w.PhoneTicked(); var d = new AskDialog(null, PhoneWords.Title(l), PhoneWords.Confirm(l, c.Phone.Device.Title), "Remove and turn off", true);
+                Snap.Save(d, Path.Combine(dir, "phone-confirm-" + look + ".png"), 480, 0); d.Close();
+            }
+            w.PhoneGo(); Snap.Save(w, Path.Combine(dir, "phone-done-" + tag + ".png"), wide, h); Done(w);
+            var bad = FakeAdb.Demo(); bad.AppearsAfter["com.hulu.plus"] = "com.example.surprise"; bad.Refuse["com.discord"] = "Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]"; bad.UnplugAfterChanges = 2;
+            MakePhone(bad, out c, out w); c.Phone.Look(); foreach (var p in new[] { "com.discord", "com.hulu.plus", "com.king.candycrushsaga", "com.spotify.music" }) w.PhoneTicks.Add(p);
+            w.PhoneGo(); Snap.Save(w, Path.Combine(dir, "phone-problem-" + tag + ".png"), wide, h); Done(w);
+            MakePhone(FakeAdb.Demo(), out c, out w); c.Phone.Look(); w.PhoneFilter = "system"; w.Go("phone"); Snap.Save(w, Path.Combine(dir, "phone-system-" + tag + ".png"), wide, h); Done(w);
+            foreach (var st in new[] { "noadb", "none", "unauthorized", "several", "clash", "readonly" })
+            {
+                var p = FakeAdb.Demo(); const string head = "List of devices attached\n";
+                if (st == "noadb") p.Adb = null; else if (st == "none") p.DevicesText = head; else if (st == "unauthorized") p.DevicesText = head + "FAKE0001 unauthorized transport_id:1\n";
+                else if (st == "several") p.DevicesText = head + "FAKE0001 device model:Sample_Phone_5\nFAKE0002 unauthorized\n"; else if (st == "clash") p.ClashText = "Another program on this PC is using a different version of adb (1.0.39; this one is 1.0.41). Starting this one would cut that program off, so Hallow doesn't. Close that program, or choose its adb.exe."; else p.BreakOn = "device_policy";
+                MakePhone(p, out c, out w); c.Phone.Look(); Snap.Save(w, Path.Combine(dir, "phone-" + st + "-" + tag + ".png"), wide, h); Done(w);
+            }
+            Fmt.Now = now;
         }
         static void Make(out Controller c, out MainWindow w)
         {

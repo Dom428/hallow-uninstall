@@ -50,7 +50,7 @@ namespace HallowUninstall
         public List<Finding> Browser = new List<Finding>();
     }
 
-    public static class Scanner
+    public static partial class Scanner
     {
         static readonly StringComparison IC = StringComparison.OrdinalIgnoreCase;
 
@@ -426,6 +426,7 @@ namespace HallowUninstall
             // v1.5: right-click menu handlers whose DLL is in its folders; browser extensions it put there or whose helper was in its folder
             try { foreach (var f in ShellExts.Leftovers(l, intoApp)) Place(r, f, null, others, l.Fs); } catch { }
             try { r.Browser = BrowserExts.Scan(l, allFolders.Where(d => !othersOwn(d)).ToList(), app.Name); } catch { }
+            try { AddWatched(l, app, others, r, othersOwn, nameOfOther); } catch { }   // v1.6: what a watched install noted
             foreach (var f in r.Items) f.Ticked = f.Confidence == Conf.High && f.AntiCheat == null;
             Sort(r);
             return r;

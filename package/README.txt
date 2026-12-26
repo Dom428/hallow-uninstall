@@ -1,6 +1,18 @@
-HALLOW UNINSTALL 1.5 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.6 - removes apps completely, leftovers included
 
-WHAT'S NEW IN 1.5
+WHAT'S NEW IN 1.6
+- PHONE (new tab): clean up an Android phone over USB. See what's on it, when each app was last opened and who installed it;
+  bloatware is marked. Apps you installed can be REMOVED; built-in apps are only TURNED OFF (and on again) - never uninstalled,
+  because that just resets them, and some then install junk again. Your home screen, keyboard, phone, messages and other default
+  apps, device admins, parts the phone needs and Hallow apps are never offered. Nothing is ticked for you, the confirmation lists
+  every app, and Hallow reports anything new that appears on the phone afterwards. It needs adb, Google's own free tool: if it
+  isn't on this PC, the page says where to get it (Hallow doesn't download it).
+  Removing an app deletes its data on the phone. It doesn't cancel accounts or subscriptions.
+- WATCH AN INSTALL ("..." menu): Hallow notes what's there before and after an installer, and offers what's left of it when you
+  uninstall the app. What only "appeared at the same time" is never ticked for you.
+- Switches, tabs and option buttons work for screen readers and other accessibility tools.
+
+NEW IN 1.5
 - RIGHT-CLICK MENU LEFTOVERS: shell extensions (right-click menu handlers and the like) whose DLL is gone are found in Orphans
   and after an uninstall. Removing one makes a .reg backup first (restorable from History), and Hallow checks again that its DLL
   is still gone right before it deletes it. Windows' own are never touched.

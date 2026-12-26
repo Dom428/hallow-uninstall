@@ -20,7 +20,7 @@ namespace HallowUninstall
         public static Layers Make()
         {
             if (Paths.TestMode || Snap.On) throw new InvalidOperationException("Real layers are never used in test mode or --snap.");
-            return new Layers { Reg = new RealRegistry(), Fs = new RealFs(), Svc = new RealServices(), Tasks = new RealTasks(), Pkgs = new RealPackages(), Proc = new RealProcesses(), Env = EnvPaths.Real(), Bin = new RealBin() };
+            return new Layers { Reg = new RealRegistry(), Fs = new RealFs(), Svc = new RealServices(), Tasks = new RealTasks(), Pkgs = new RealPackages(), Proc = new RealProcesses(), Env = EnvPaths.Real(), Bin = new RealBin(), Adb = new RealAdb() };
         }
     }
 

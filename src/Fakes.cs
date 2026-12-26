@@ -48,6 +48,7 @@ namespace HallowUninstall
         public string FailBinRestore;                          // tests: make putting back from the bin fail
         public Dictionary<string, string> CatalogSigners = new Dictionary<string, string>();   // v1.5: file -> who signed the catalog that vouches for it
         public List<string> Opened = new List<string>();       // v1.5: programs "started" without waiting (a browser's extensions page)
+        public FakePhone Phone;                                // v1.6: the made-up phone (null: no adb.exe on this PC)
 
         static readonly StringComparer IC = StringComparer.OrdinalIgnoreCase;
         public void Normalize()
@@ -123,7 +124,7 @@ namespace HallowUninstall
     {
         public static Layers Make(FakeWorld w)
         {
-            return new Layers { Reg = new FakeRegistry(w), Fs = new FakeFs(w), Svc = new FakeServices(w), Tasks = new FakeTasks(w), Pkgs = new FakePackages(w), Proc = new FakeProcesses(w), Env = EnvPaths.Fake(), Bin = new FakeBin(w), IsFake = true };
+            return new Layers { Reg = new FakeRegistry(w), Fs = new FakeFs(w), Svc = new FakeServices(w), Tasks = new FakeTasks(w), Pkgs = new FakePackages(w), Proc = new FakeProcesses(w), Env = EnvPaths.Fake(), Bin = new FakeBin(w), Adb = new FakeAdb(w.Phone), IsFake = true };
         }
         public static FakeWorld WorldOf(Layers l) { var r = l.Reg as FakeRegistry; return r == null ? null : r.W; }
     }

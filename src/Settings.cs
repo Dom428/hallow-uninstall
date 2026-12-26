@@ -23,6 +23,7 @@ namespace HallowUninstall
         public static string Plans { get { return Path.Combine(LocalDir, "plans"); } }
         public static string History { get { return Path.Combine(LocalDir, "history.json"); } }
         public static string SizeCache { get { return Path.Combine(LocalDir, "sizes.json"); } }   // v1.3
+        public static string Watched { get { return Path.Combine(LocalDir, "watched.json"); } }   // v1.6
         public static string FakeWorld { get { return TestMode ? Path.Combine(TestDir, "fake-world.json") : null; } }
     }
 
@@ -35,6 +36,7 @@ namespace HallowUninstall
         public bool BulkPreferSilent = true;   // v1.2: a bulk uninstall uses each app's quiet uninstall where it has one
         public bool BulkOnePrompt = true;      // v1.3: a bulk uninstall's machine-wide uninstallers run through the helper - one admin prompt
         public bool MeasureSizes = true;       // v1.3: measure the folders of apps that don't say their size (in the background, cached)
+        public string AdbPath;                 // v1.6: the adb.exe you chose for the Phone page (null = found automatically)
         public string LastUpdateCheck, LastCrashShown;
 
         public static bool Frozen;   // --snap: nothing is written

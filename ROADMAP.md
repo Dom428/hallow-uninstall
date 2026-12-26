@@ -1,6 +1,14 @@
 # Hallow Uninstall - roadmap
 
-## 1.5 (this version)
+## 1.6 (this version)
+- **Phone** (new tab): an Android phone over USB through an adb.exe already on the PC (never bundled, downloaded or killed): apps with last
+  opened / installed by / bloatware / built in; remove user apps, turn built-in extras off and on (never `pm uninstall` on a built-in
+  app); default apps, device admins, parts the phone needs and Hallow apps locked; lists compared before and after; report.
+- **Watch an install** (opt-in): two lists, before and after an installer; the difference is offered with that app's leftovers, never
+  ticked when that's the only sign.
+- Switches, tabs and option buttons work for screen readers and other accessibility tools.
+
+## 1.5
 - **Right-click menu leftovers**: shell extension handlers (context menu, drag-and-drop, Properties pages, copy hooks) for files, folders,
   folder backgrounds, drives and the desktop whose DLL is gone (Orphans), or whose DLL is in an uninstalled app's folder (leftovers), and
   their COM classes. .reg backup first; the removal step checks again that the DLL is still gone (or going to the bin in the same
@@ -57,7 +65,7 @@
 - History with one-click registry restore; anti-cheat protection (Advanced only, never ticked).
 - Family: pipe, status.json (counts only), theme, crash reports, updater, --snap.
 
-## 1.6 - next
+## 1.7 - next
 - Re-create deleted services from their .reg backup without a restart (SCM `CreateService` from the backed-up values).
 - Shell extensions: per-file-type handlers (`.ext` / ProgIDs), icon overlay handlers, and Windows 11's packaged context-menu handlers.
 - ~~Startup manager~~, ~~Restore files from the Recycle Bin~~, ~~removal report~~ - done in 1.4; ~~browser and shell extensions~~,
@@ -65,7 +73,9 @@
 
 
 ## Later / ideas
-- Install tracing (snapshot before / after an installer) for exact leftovers - opt-in, as it needs to watch the whole disk and registry.
+- ~~Install tracing~~ - done in 1.6 as before / after lists (top-level folders, services, tasks, startup, shortcuts). Still open: settings
+  keys under `Software`.
+- Phone: a removed app's entry in History; phones over Wi-Fi debugging.
 - ~~A Hallow Hub card~~ - done (Hub has an Uninstall card).
 - Ask Hallow Shield whether an orphan driver is known-bad (if Shield grows a driver list).
 

@@ -189,6 +189,8 @@ namespace HallowUninstall
     {
         public IRegistry Reg; public IFileSystem Fs; public IServices Svc; public ITasks Tasks; public IPackages Pkgs; public IProcesses Proc; public EnvPaths Env;
         public IRecycleBin Bin;   // v1.4
+        public IAdb Adb;          // v1.6: an Android phone over USB
+        public System.Func<string, WatchRecord> Watched;   // v1.6: what a watched install noted for an app (its Uninstall key), or null
         public bool IsFake;
     }
 }

@@ -148,7 +148,7 @@ namespace HallowUninstall
             Grid.SetColumn(chips, 2); g.Children.Add(chips);
             if (e.Protected == null)
             {
-                var sw = new CheckBox { Style = Ui.St("Switch"), IsChecked = on, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 0), IsEnabled = !C.Busy };
+                var sw = new SwitchBox { Style = Ui.St("Switch"), IsChecked = on, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 0), IsEnabled = !C.Busy };
                 sw.ToolTip = on ? "On - starts when you sign in" : "Off - doesn't start (nothing deleted)";
                 AutomationName(sw, (on ? "Switch off " : "Switch on ") + e.Name + " at startup");
                 var entry = e; sw.Click += (s, x) => SetStartup(entry, sw.IsChecked == true);
@@ -195,16 +195,20 @@ namespace HallowUninstall
     public class ReportDialog : Window
     {
         public readonly string Text;
-        public ReportDialog(Window owner, string text)
+        public ReportDialog(Window owner, string text) : this(owner, text, "Removal report", "What Hallow Uninstall removed, what it couldn't, and what was kept and why - to share when you ask for help. Your user folder is written as %USERPROFILE%; your user name and the PC's name are left out. Read it before you share it.", "Hallow Uninstall report") { }
+        readonly string fileName;
+        // v1.6: the phone report uses the same window
+        public ReportDialog(Window owner, string text, string title, string about, string file)
         {
+            fileName = file;
             Text = text ?? "";
-            Title = "Hallow Uninstall - removal report"; Width = 820; Height = 620; MinWidth = 560; MinHeight = 400; ShowInTaskbar = false;
+            Title = "Hallow Uninstall - " + title.ToLowerInvariant(); Width = 820; Height = 620; MinWidth = 560; MinHeight = 400; ShowInTaskbar = false;
             if (owner != null && owner.IsVisible) { Owner = owner; WindowStartupLocation = WindowStartupLocation.CenterOwner; } else WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Ui.Prepare(this);
             var root = new DockPanel { Margin = new Thickness(24, 20, 24, 20) };
             var head = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-            head.Children.Add(new TextBlock { Text = "Removal report", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("Text") });
-            head.Children.Add(new TextBlock { Text = "What Hallow Uninstall removed, what it couldn't, and what was kept and why - to share when you ask for help. Your user folder is written as %USERPROFILE%; your user name and the PC's name are left out. Read it before you share it.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("Muted"), Margin = new Thickness(0, 4, 0, 0) });
+            head.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("Text") });
+            head.Children.Add(new TextBlock { Text = about, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("Muted"), Margin = new Thickness(0, 4, 0, 0) });
             DockPanel.SetDock(head, Dock.Top); root.Children.Add(head);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
             var close = Ui.Ghost("Close", null, () => Close()); close.IsCancel = true; close.Margin = new Thickness(0, 0, 8, 0); btns.Children.Add(close);
@@ -214,13 +218,13 @@ namespace HallowUninstall
             var save = Ui.Primary("Save as...", SaveAs); save.IsDefault = true; btns.Children.Add(save);
             DockPanel.SetDock(btns, Dock.Bottom); root.Children.Add(btns);
             var box = new TextBox { Style = Ui.St("Code"), Text = Text, TextWrapping = TextWrapping.NoWrap, FontSize = 11.5 };
-            System.Windows.Automation.AutomationProperties.SetName(box, "The removal report");
+            System.Windows.Automation.AutomationProperties.SetName(box, "The " + title.ToLowerInvariant());
             root.Children.Add(box);
             Content = root;
         }
         void SaveAs()
         {
-            var d = new Microsoft.Win32.SaveFileDialog { Title = "Save the removal report", FileName = "Hallow Uninstall report " + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt", Filter = "Text|*.txt", DefaultExt = ".txt", AddExtension = true, OverwritePrompt = true };
+            var d = new Microsoft.Win32.SaveFileDialog { Title = "Save the report", FileName = fileName + " " + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt", Filter = "Text|*.txt", DefaultExt = ".txt", AddExtension = true, OverwritePrompt = true };
             if (d.ShowDialog(this) != true) return;
             try { File.WriteAllText(d.FileName, Text, new System.Text.UTF8Encoding(false)); Close(); }
             catch (Exception e) { AskDialog.Tell(this, "Couldn't save the report", Crash.NoPaths(e.Message)); }

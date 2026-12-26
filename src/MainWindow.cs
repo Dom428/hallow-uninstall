@@ -26,6 +26,7 @@ namespace HallowUninstall
         }
         public static string Date(DateTime? t) { return t.HasValue ? t.Value.ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "-"; }
         public static DateTime Now = DateTime.Now;   // --snap fixes it
+        public static DateTime Clock() { return Snap.On ? Now : DateTime.Now; }   // v1.6: the time right now (--snap: the fixed one)
         public static string Ago(DateTime? t)
         {
             if (!t.HasValue) return "-";
@@ -134,6 +135,7 @@ namespace HallowUninstall
             {
                 case "orphans": body = OrphansPage(); break;
                 case "startup": body = StartupPage(); break;   // v1.4
+                case "phone": body = PhonePage(); break;   // v1.6
                 case "history": body = HistoryPage(); break;
                 case "settings": body = SettingsPage(); break;
                 case "uninstall": body = FlowPage(); break;
@@ -154,7 +156,7 @@ namespace HallowUninstall
         Border MessageBar(string text, Action close)
         {
             var g = new DockPanel();
-            var x = Ui.IconBtn("x", "Dismiss", close); DockPanel.SetDock(x, Dock.Right); g.Children.Add(x);
+            if (close != null) { var x = Ui.IconBtn("x", "Dismiss", close); DockPanel.SetDock(x, Dock.Right); g.Children.Add(x); }   // v1.6: no button that does nothing
             var ic = Ic("circle-info", 15, Accent.Brush); ic.Margin = new Thickness(0, 0, 10, 0); DockPanel.SetDock(ic, Dock.Left); g.Children.Add(ic);
             var tb = Wrap(text, "Text"); tb.VerticalAlignment = VerticalAlignment.Center; g.Children.Add(tb);
             return new Border { Child = g, Background = Ui.Res("Panel"), Padding = new Thickness(24, 6, 16, 6) };
@@ -239,6 +241,7 @@ namespace HallowUninstall
             tabs.Children.Add(Tab("installed", "Installed", C.Apps.Count(a => !a.IsSystemPackage)));
             tabs.Children.Add(Tab("orphans", "Orphans", C.Orphans.Items.Count));
             tabs.Children.Add(Tab("startup", "Startup", C.StartupItems.Count));   // v1.4
+            tabs.Children.Add(Tab("phone", "Phone", -1));   // v1.6
             tabs.Children.Add(Tab("history", "History", C.History.Entries.Count));
             if (FlowApp != null) tabs.Children.Add(Tab("uninstall", "Uninstalling", -1));
             if (C.Batch != null) tabs.Children.Add(Tab("bulk", "Bulk", C.Batch.Items.Count));
@@ -258,7 +261,7 @@ namespace HallowUninstall
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             sp.Children.Add(new TextBlock { Text = label.ToUpperInvariant(), VerticalAlignment = VerticalAlignment.Center });
             if (count >= 0) sp.Children.Add(new TextBlock { Text = count.ToString(CultureInfo.InvariantCulture), FontWeight = FontWeights.Normal, FontSize = 11.5, Foreground = Ui.Res("Muted"), Margin = new Thickness(7, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-            var t = new ToggleButton { Content = sp, Style = Ui.St("Tab"), IsChecked = Page == page };
+            var t = new SwitchToggle { Content = sp, Style = Ui.St("Tab"), IsChecked = Page == page };
             t.Click += (s, e) => Go(page);
             AutomationName(t, label + (count >= 0 ? " (" + count + ")" : ""));
             return t;
@@ -277,6 +280,7 @@ namespace HallowUninstall
             m.Items.Add(new Separator());
             m.Items.Add(mi("Open Recycle Bin", "trash-can-arrow-up", () => C.OpenRecycleBin()));
             m.Items.Add(mi("Open backups folder", "folder-open", () => C.OpenFolder(Paths.Backups)));
+            var watch = mi(C.Watches.Watching ? "Finish watching the install" : "Watch an install...", "eye", () => { if (C.Watches.Watching) C.FinishWatch(); else StartWatch(); }); watch.IsEnabled = !C.Busy; m.Items.Add(watch);   // v1.6
             m.Items.Add(mi("Export the app list (CSV)...", "floppy-disk", ExportList));
             m.Items.Add(mi("Removal report (to share when asking for help)...", "list-check", () => ShowReport(C.History.Entries)));   // v1.4
             m.Items.Add(new Separator());
@@ -301,7 +305,7 @@ namespace HallowUninstall
             if (C.Busy || C.Scanning)
             {
                 var ic = Ic(C.Busy ? "hourglass-half" : "spinner", 11, Accent.Brush); ic.Margin = new Thickness(0, 0, 8, 0); left.Children.Add(ic);
-                left.Children.Add(Muted(C.Busy ? "Working - an uninstall or removal is running" : "Scanning..."));
+                left.Children.Add(Muted(C.Busy ? (C.Doing ?? "Working - an uninstall or removal is running") : "Scanning..."));
             }
             else if (C.MeasuringSizes)
             {
@@ -403,6 +407,7 @@ namespace HallowUninstall
             var head = Header("Installed apps", InstalledSubText());
             installedSub = headerSub;
             DockPanel.SetDock(head, Dock.Top); outer.Children.Add(head);
+            if (C.Watches.Watching) { var wc = WatchCard(); DockPanel.SetDock(wc, Dock.Top); outer.Children.Add(wc); }   // v1.6
             // search, sort, publisher
             var bar = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -439,7 +444,7 @@ namespace HallowUninstall
             foreach (var f in filters)
             {
                 var id = f[0];
-                var tb = new ToggleButton { Content = f[1], Style = Ui.St("Pill"), IsChecked = Filter == id, Margin = new Thickness(0, 0, 4, 4) };
+                var tb = new SwitchToggle { Content = f[1], Style = Ui.St("Pill"), IsChecked = Filter == id, Margin = new Thickness(0, 0, 4, 4) };
                 tb.Click += (s, e) => { Filter = id; foreach (var o in toggles) o.IsChecked = o == tb; listHost.Content = AppList(); };
                 if (id == "unused") tb.ToolTip = "No launch seen in 90 days (from Windows' own launch counter) - an estimate";
                 if (id == "quiet") tb.ToolTip = "Apps that uninstall with no questions (MSI, Store, or a quiet uninstall) - easy to do several at once";
@@ -475,7 +480,7 @@ namespace HallowUninstall
         {
             var g = AppGrid(); g.Height = 52;
             // v1.2: a tick box for bulk uninstall (Space ticks the row the arrows are on)
-            var cb = new CheckBox { Style = Ui.St("Tick"), IsChecked = AppTicks.Contains(a.Id), VerticalAlignment = VerticalAlignment.Center, IsEnabled = Bulk.CanQueue(a) && !C.Busy };
+            var cb = new SwitchBox { Style = Ui.St("Tick"), IsChecked = AppTicks.Contains(a.Id), VerticalAlignment = VerticalAlignment.Center, IsEnabled = Bulk.CanQueue(a) && !C.Busy };
             AutomationName(cb, "Tick " + a.Name + " for a bulk uninstall");
             if (!Bulk.CanQueue(a)) cb.Opacity = 0.35;
             g.Children.Add(cb);
@@ -545,7 +550,7 @@ namespace HallowUninstall
             // v1.3: drivers in Windows' folder are shown only - no tick box at all
             if (!f.InfoOnly && ticks != null)
             {
-                var cb = new CheckBox { Style = Ui.St("Tick"), IsChecked = ticks.Contains(f.Id), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0), IsEnabled = !C.Busy };
+                var cb = new SwitchBox { Style = Ui.St("Tick"), IsChecked = ticks.Contains(f.Id), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0), IsEnabled = !C.Busy };
                 AutomationName(cb, "Remove " + f.Title);
                 cb.Click += (s, e) => { if (cb.IsChecked == true) ticks.Add(f.Id); else ticks.Remove(f.Id); if (changed != null) changed(); };
                 g.Children.Add(cb);
@@ -1270,6 +1275,8 @@ namespace HallowUninstall
             beh.Children.Add(Ui.Switch("Offer a restore point before removing (ticked by default)", C.S.RestorePointByDefault, v => { C.S.RestorePointByDefault = v; C.S.Save(); OrphanRestore = FlowRestore = BulkRestore = v; }));
             beh.Children.Add(Ui.Small("Registry backups are kept in " + (C.SnapMode ? @"%LOCALAPPDATA%\HallowUninstall\backups" : Paths.Backups) + ". Files and folders always go to the Recycle Bin."));
             sp.Children.Add(Ui.Card(beh));
+            sp.Children.Add(PhoneSettings());   // v1.6
+            sp.Children.Add(WatchSettings());
             var about = new StackPanel();
             about.Children.Add(Ui.Label("ABOUT"));
             about.Children.Add(Wrap("Hallow Uninstall " + Program.Version + " - removes apps completely, leftovers included. Nothing leaves this PC; other Hallow apps only see counts.", "Text"));
@@ -1323,7 +1330,8 @@ namespace HallowUninstall
                 text.Children.Add(list);
             }
             head.Children.Add(text);
-            root.Children.Add(head);
+            // v1.6: a long list (a phone's apps) scrolls; the title says how many, the buttons stay in reach
+            root.Children.Add(new ScrollViewer { Content = head, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false });
             Content = root;
             Loaded += (s, e) => { var f = (no != null && danger) ? no : ok; f.Focus(); };
         }

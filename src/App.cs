@@ -24,14 +24,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.5";
+        public const string Version = "1.6";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -138,16 +138,20 @@ namespace HallowUninstall
         public HistoryStore History;
         public volatile bool Scanning, Busy; public DateTime? LastScan;
         public MainWindow Win;
+        public readonly PhoneSession Phone;   // v1.6: the Phone page
+        public WatchStore Watches;            // v1.6: "Watch an install"
         public IHelperLauncher Launcher;
         public string HelperExe = Program.ExePath;
         public event Action Changed;
+        public string Doing;     // v1.6: what a short piece of work is, for the status bar (null = an uninstall or removal)
         public string Message;   // shown at the top of the window (crash notice, update ...)
         readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
         DispatcherTimer statusSoon; string lastStatus; bool exiting;
 
         public Controller(Layers l, UninstallSettings s, bool snap)
         {
-            Current = this; L = l; S = s ?? new UninstallSettings(); SnapMode = snap;
+            Current = this; L = l; S = s ?? new UninstallSettings(); SnapMode = snap; Phone = new PhoneSession(this);
+            Watches = snap ? new WatchStore(null) : WatchStore.Load(Paths.Watched); L.Watched = id => Watches.For(id);
             History = snap ? new HistoryStore(null) : HistoryStore.Load(Paths.History);
             Launcher = Paths.TestMode || snap ? (IHelperLauncher)new TestLauncher() : new ElevatedLauncher();
         }
@@ -167,6 +171,7 @@ namespace HallowUninstall
             if (sizesPending && !Busy && !Scanning && !sizeWalking && !exiting) StartSizes();   // v1.3: a walk an uninstall paused goes on
         }
         public void Say(string msg) { Message = msg; Fire(); }
+        public void SetBusy(bool on) { Busy = on; Doing = on ? "Working on the phone" : null; Fire(); }   // v1.6: while a phone is being changed
 
         // ================================================================ scanning (read only)
         public void Rescan()
@@ -268,6 +273,31 @@ namespace HallowUninstall
             Busy = true; Fire();
             new Thread(() => { ScanResult r = null; try { r = LeftoversOf(a); } catch { r = new ScanResult(); } ui.BeginInvoke(new Action(() => { Busy = false; Fire(); done(r); })); }) { IsBackground = true }.Start();
         }
+
+        // ================================================================ v1.6: watch an install (a list before, a list after - read only)
+        void WatchWork(Func<WatchSnap> take, Action<WatchSnap> done)
+        {
+            if (Busy) return; Busy = true; Doing = "Noting what's on this PC..."; Fire(); WatchSnap s = null;
+            Action end = () => { Busy = false; Doing = null; if (s == null || !s.Areas.ContainsKey(Watch.Apps)) Say("The list of what's on this PC couldn't be read. Nothing was noted."); else done(s); };
+            if (SnapMode) { s = take(); end(); return; }
+            new Thread(() => { try { s = take(); } catch { } ui.BeginInvoke(end); }) { IsBackground = true, Name = "watch" }.Start();
+        }
+        public void StartWatch()
+        {
+            if (Watches.Watching) return;
+            WatchWork(() => Watch.Take(L, Fmt.Clock()), s => { Watches.Data.Before = s; if (!Watches.Save()) { Watches.Data.Before = null; Say("Hallow couldn't save its note, so it isn't watching."); return; } Fire(); });
+        }
+        public void FinishWatch()
+        {
+            if (!Watches.Watching) return; var before = Watches.Data.Before; List<WatchRecord> r = null;
+            WatchWork(() => { var after = Watch.Take(L, Fmt.Clock()); r = Watch.Difference(L, before, after); return after; }, s =>
+            {
+                lock (Watches) { Watches.Add(r); Watches.Data.Before = null; }
+                Say(Watch.Summary(r) + (Watches.Save() ? "" : " It couldn't be saved, so it's only known until Hallow Uninstall closes.")); Rescan();
+            });
+        }
+        public void CancelWatch() { if (Busy) return; Watches.Data.Before = null; Watches.Save(); Fire(); }
+        public void ForgetWatches() { if (Busy) return; lock (Watches) Watches.Data.Records.Clear(); Watches.Save(); Fire(); }
 
         // ================================================================ v1.2: bulk uninstall
         public BulkBatch Batch;   // the batch running (or under review / done) - null when there's none
@@ -461,20 +491,20 @@ namespace HallowUninstall
         public string Open(string page)
         {
             var p = string.IsNullOrEmpty(page) ? "installed" : page;
-            if (p != "installed" && p != "orphans" && p != "startup" && p != "history" && p != "settings") return "unknown page";   // v1.4: startup
+            if (p != "installed" && p != "orphans" && p != "startup" && p != "phone" && p != "history" && p != "settings") return "unknown page";   // v1.4: startup, v1.6: phone
             if (Win == null) return "no window";
             Win.Go(p); Win.Bring(); return null;
         }
         public List<object> MenuItems()
         {
             Func<string, string, Dictionary<string, object>> it = (id, label) => new Dictionary<string, object> { { "id", id }, { "label", label } };
-            return new List<object> { it("installed", "Installed apps"), it("orphans", "Orphans (" + Orphans.Items.Count + ")"), it("startup", "Startup apps"), it("history", "History"), new Dictionary<string, object> { { "id", "-" } }, it("rescan", "Rescan"), it("settings", "Settings") };
+            return new List<object> { it("installed", "Installed apps"), it("orphans", "Orphans (" + Orphans.Items.Count + ")"), it("startup", "Startup apps"), it("phone", "Phone"), it("history", "History"), new Dictionary<string, object> { { "id", "-" } }, it("rescan", "Rescan"), it("settings", "Settings") };
         }
         public string Invoke(string id)
         {
             switch (id)
             {
-                case "installed": case "orphans": case "startup": case "history": case "settings": return Open(id);
+                case "installed": case "orphans": case "startup": case "phone": case "history": case "settings": return Open(id);
                 case "rescan": Rescan(); return null;
             }
             return "unknown item";

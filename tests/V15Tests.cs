@@ -187,7 +187,7 @@ namespace HallowUninstall.Tests
             var st = c.StatusJson();
             Ok(st.Contains("\"orphanShellExtensions\":") && st.Contains("\"browserExtensionsInfo\":5") && !st.Contains("Nimbus") && !st.Contains("chrome://"), "1.5 status.json: counts only");
             win.ClosingForQuit = true; win.Close(); Controller.Current = null;
-            Ok(Program.Version == "1.5", "1.5: version");
+            Ok(Program.Version == "1.6", "1.6: version");
         }
     }
 }
