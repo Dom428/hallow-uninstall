@@ -66,7 +66,7 @@ namespace HallowUninstall
 
             }
             bar.Children.Add(left);
-            var barB = new Border { Child = bar, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10) };
+            var barB = ActionBar(bar);
             DockPanel.SetDock(barB, Dock.Bottom); dock.Children.Add(barB);
 
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
@@ -74,7 +74,7 @@ namespace HallowUninstall
             var sub = C.Scanning && all.Count == 0 ? "Looking at what starts when you sign in..." :
                 Fmt.Count(all.Count, "entry").Replace("entrys", "entries") + ", " + all.Count(e => !e.Enabled) + " switched off  ·  Run entries in the registry, the Startup folders and tasks that start at sign-in. Switching one off works like Task Manager's Disable - nothing is deleted, and Task Manager and Settings show the same.";
             sp.Children.Add(Header("Startup apps", sub));
-            if (!string.IsNullOrEmpty(StartupNote)) { var n = MessageBar(StartupNote, () => { StartupNote = null; Rebuild(); }); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
+            if (!string.IsNullOrEmpty(StartupNote)) { var n = MessageBar(StartupNote, () => { StartupNote = null; Rebuild(); }); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(16); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
             if (all.Count == 0 && !C.Scanning) sp.Children.Add(Ui.Card(Wrap("Nothing starts when you sign in - or Hallow can't see it.", "Muted")));
             foreach (var g in new[] { new[] { "run", "Registry (Run)" }, new[] { "folder", "Startup folders" }, new[] { "task", "Tasks at sign-in" } })
             {
@@ -98,7 +98,7 @@ namespace HallowUninstall
                 var w = Wrap(string.Join(", ", parts) + ". Shown so you know they're there - Hallow never switches them off. Games need their anti-cheat, and switching off security software or Windows' own parts can leave the PC unprotected or broken.", "Muted");
                 w.FontSize = 11.5; w.Margin = new Thickness(0, 3, 12, 0); hl.Children.Add(w);
                 head.Children.Add(hl);
-                box.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
+                box.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
                 if (StartupProtectedOpen) foreach (var e in prot) box.Children.Add(StartupRow(e));
                 sp.Children.Add(box);
             }
@@ -142,8 +142,8 @@ namespace HallowUninstall
             Grid.SetColumn(txt, 1); g.Children.Add(txt);
             var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
             if (pending) chips.Children.Add(Badge(want ? "Will switch on" : "Will switch off", Accent.TextHex, "Press Apply changes"));
-            else if (!e.Enabled) chips.Children.Add(Badge("Off", "#8F88A0", "Switched off - Windows doesn't start it when you sign in"));
-            if (e.Admin && e.Protected == null) chips.Children.Add(Badge("Admin", "#8F88A0", "For all users: switching it asks for admin (once for all your changes)"));
+            else if (!e.Enabled) chips.Children.Add(Badge("Off", "#8F959F", "Switched off - Windows doesn't start it when you sign in"));
+            if (e.Admin && e.Protected == null) chips.Children.Add(Badge("Admin", "#8F959F", "For all users: switching it asks for admin (once for all your changes)"));
             if (e.Protected != null) chips.Children.Add(Badge("Protected", "#FFB060", Cap(e.Protected)));
             Grid.SetColumn(chips, 2); g.Children.Add(chips);
             if (e.Protected == null)
@@ -218,6 +218,7 @@ namespace HallowUninstall
             var save = Ui.Primary("Save as...", SaveAs); save.IsDefault = true; btns.Children.Add(save);
             DockPanel.SetDock(btns, Dock.Bottom); root.Children.Add(btns);
             var box = new TextBox { Style = Ui.St("Code"), Text = Text, TextWrapping = TextWrapping.NoWrap, FontSize = 11.5 };
+            box.Resources[SystemColors.ControlBrushKey] = Brushes.Transparent;   // v1.8: no light square where the two scroll bars meet
             System.Windows.Automation.AutomationProperties.SetName(box, "The " + title.ToLowerInvariant());
             root.Children.Add(box);
             Content = root;

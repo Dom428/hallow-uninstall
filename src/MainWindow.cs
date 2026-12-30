@@ -125,9 +125,10 @@ namespace HallowUninstall
         public void Rebuild()
         {
             Ui.Prepare(this);
-            // v1.1: the Hallow Hub frame - text tabs on top, the page under them, a slim status bar at the bottom
-            var right = new DockPanel { LastChildFill = true };
-            var top = TopBar(); DockPanel.SetDock(top, Dock.Top); right.Children.Add(top);
+            // v1.8 (Graphite): the pages are icons in a bar on the left (Rail.cs), a slim status bar at the bottom
+            var root = new DockPanel { LastChildFill = true };
+            var rail = Nav(); DockPanel.SetDock(rail, Dock.Left); root.Children.Add(rail);
+            var right = new DockPanel { LastChildFill = true }; root.Children.Add(right);
             var status = StatusBar(); DockPanel.SetDock(status, Dock.Bottom); right.Children.Add(status);
             if (!string.IsNullOrEmpty(C.Message)) { var m = MessageBar(C.Message, () => C.Say(null)); DockPanel.SetDock(m, Dock.Top); right.Children.Add(m); }
             UIElement body;
@@ -143,7 +144,7 @@ namespace HallowUninstall
                 default: body = InstalledPage(); break;
             }
             right.Children.Add(body);
-            Content = right;
+            Content = root;
             if (listScroll != null && keepScroll > 0) { var k = keepScroll; listScroll.Loaded += (s, e) => listScroll.ScrollToVerticalOffset(k); listScroll.ScrollToVerticalOffset(k); }
             keepScroll = 0;
         }
@@ -159,7 +160,7 @@ namespace HallowUninstall
             if (close != null) { var x = Ui.IconBtn("x", "Dismiss", close); DockPanel.SetDock(x, Dock.Right); g.Children.Add(x); }   // v1.6: no button that does nothing
             var ic = Ic("circle-info", 15, Accent.Brush); ic.Margin = new Thickness(0, 0, 10, 0); DockPanel.SetDock(ic, Dock.Left); g.Children.Add(ic);
             var tb = Wrap(text, "Text"); tb.VerticalAlignment = VerticalAlignment.Center; g.Children.Add(tb);
-            return new Border { Child = g, Background = Ui.Res("Panel"), Padding = new Thickness(24, 6, 16, 6) };
+            return new Border { Child = g, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(12), Margin = new Thickness(24, 14, 24, 0), Padding = new Thickness(16, 6, 8, 6) };
         }
         UIElement Header(string title, string sub, params UIElement[] right)
         {
@@ -177,18 +178,18 @@ namespace HallowUninstall
         static Border Chip(string text, string fg, string bgHex, byte alpha)
         {
             var c = Pal.C(bgHex);
-            return new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 3), Background = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)), VerticalAlignment = VerticalAlignment.Center,
+            return new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(8, 2, 8, 3), Background = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)), VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Pal.B(fg) } };
         }
         static Border ConfChip(Finding f)
         {
             if (f.AntiCheat != null) return Chip("Anti-cheat", "#E05A64", "#E05A64", 0x30);
-            if (f.InfoOnly) return Chip("Shown only", "#8F88A0", "#8F88A0", 0x26);   // v1.3: never offered for removal
+            if (f.InfoOnly) return Chip("Shown only", "#8F959F", "#8F959F", 0x26);   // v1.3: never offered for removal
             switch (f.Confidence)
             {
                 case Conf.High: return Chip("High confidence", "#6ED28C", "#6ED28C", 0x26);
                 case Conf.Medium: return Chip("Medium", "#FFB060", "#E0A030", 0x26);
-                default: return Chip("Low", "#8F88A0", "#8F88A0", 0x26);
+                default: return Chip("Low", "#8F959F", "#8F959F", 0x26);
             }
         }
         static string KindIcon(FindKind k)
@@ -200,6 +201,8 @@ namespace HallowUninstall
                 case FindKind.ShellExt: return "list-check"; case FindKind.BrowserExt: return "puzzle-piece"; default: return "folder";   // v1.5
             }
         }
+        // v1.8: the bar with a page's switch and its main action - a card under the list
+        static Border ActionBar(UIElement child) { return new Border { Child = child, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 10, 10, 10), Margin = new Thickness(24, 8, 24, 2) }; }
         ScrollViewer Scroller(UIElement child) { var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = child, Focusable = false }; listScroll = sv; return sv; }
 
         // the app's icon (its own, read in the background) or a letter tile
@@ -225,45 +228,34 @@ namespace HallowUninstall
             return host;
         }
 
-        // ================================================================ navigation (v1.1: Hallow Hub's top bar - text tabs, at most three icons on the right)
-        UIElement TopBar()
+        // ================================================================ navigation
+        // v1.8: the bar on the left - an icon for each page (its name and count on hover); a badge only on Orphans, which wait for a decision.
+        // Uninstalling and Bulk are there only while they run. Rescan, More and Settings at the bottom.
+        Rail Nav()
         {
-            var g = new Grid { Height = 56 };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
-            brand.Children.Add(new Image { Source = Program.AppIcon(), Width = 22, Height = 22, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-            brand.Children.Add(new TextBlock { Text = "HALLOW", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Accent.Brush, VerticalAlignment = VerticalAlignment.Center });
-            brand.Children.Add(new TextBlock { Text = " UNINSTALL", FontSize = 15, FontWeight = FontWeights.Normal, Foreground = Ui.Res("Text"), VerticalAlignment = VerticalAlignment.Center });
-            g.Children.Add(brand);
-            var tabs = new StackPanel { Orientation = Orientation.Horizontal };
-            tabs.Children.Add(Tab("installed", "Installed", C.Apps.Count(a => !a.IsSystemPackage)));
-            tabs.Children.Add(Tab("orphans", "Orphans", C.Orphans.Items.Count));
-            tabs.Children.Add(Tab("startup", "Startup", C.StartupItems.Count));   // v1.4
-            tabs.Children.Add(Tab("phone", "Phone", -1));   // v1.6
-            tabs.Children.Add(Tab("history", "History", C.History.Entries.Count));
-            if (FlowApp != null) tabs.Children.Add(Tab("uninstall", "Uninstalling", -1));
-            if (C.Batch != null) tabs.Children.Add(Tab("bulk", "Bulk", C.Batch.Items.Count));
-            Grid.SetColumn(tabs, 1); g.Children.Add(tabs);
-            var icons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-            var rescan = Ui.IconBtn("Rescan", "Rescan (F5)", () => C.Rescan()); rescan.IsEnabled = !C.Scanning;
-            var more = Ui.IconBtn("More", "More", null); var menu = MoreMenu();
-            more.Click += (s, e) => { menu.PlacementTarget = more; menu.Placement = PlacementMode.Bottom; menu.IsOpen = true; };
-            var gear = Ui.IconBtn("Settings", "Settings", () => Go("settings"));
-            if (Page == "settings") gear.Foreground = Accent.Brush;
-            foreach (var b in new[] { rescan, more, gear }) { b.Margin = new Thickness(2, 0, 0, 0); icons.Children.Add(b); }
-            Grid.SetColumn(icons, 2); g.Children.Add(icons);
-            return new Border { Child = g, Background = Ui.Res("Bg"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
+            var rail = new Rail(Program.AppIcon(), "Hallow Uninstall " + Program.Version);
+            Tab(rail.Pages, "installed", "Installed", "box-open", C.Apps.Count(a => !a.IsSystemPackage));
+            Tab(rail.Pages, "orphans", "Orphans", "broom", C.Orphans.Items.Count).Badge = RailButton.Count(C.Orphans.Items.Count);
+            Tab(rail.Pages, "startup", "Startup", "rocket", C.StartupItems.Count);   // v1.4
+            Tab(rail.Pages, "phone", "Phone", "mobile-screen", -1);   // v1.6
+            Tab(rail.Pages, "history", "History", "clock-rotate-left", C.History.Entries.Count);
+            if (FlowApp != null) Tab(rail.Pages, "uninstall", "Uninstalling", "trash-can", -1);
+            if (C.Batch != null) Tab(rail.Pages, "bulk", "Bulk", "list-check", C.Batch.Items.Count);
+            var rescan = new RailButton("Rescan", "arrows-rotate", "Rescan  (F5)") { IsEnabled = !C.Scanning, Opacity = C.Scanning ? 0.4 : 1 };
+            rescan.Click += (s, e) => { rescan.IsChecked = false; C.Rescan(); };
+            var more = new RailButton("More", "ellipsis", "More"); var menu = MoreMenu();
+            more.Click += (s, e) => { more.IsChecked = false; menu.PlacementTarget = more; menu.Placement = PlacementMode.Right; menu.IsOpen = true; };
+            rail.End.Children.Add(rescan); rail.End.Children.Add(more);
+            Tab(rail.End, "settings", "Settings", "gear", -1);
+            return rail;
         }
-        UIElement Tab(string page, string label, int count)
+        RailButton Tab(StackPanel into, string page, string label, string icon, int count)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            sp.Children.Add(new TextBlock { Text = label.ToUpperInvariant(), VerticalAlignment = VerticalAlignment.Center });
-            if (count >= 0) sp.Children.Add(new TextBlock { Text = count.ToString(CultureInfo.InvariantCulture), FontWeight = FontWeights.Normal, FontSize = 11.5, Foreground = Ui.Res("Muted"), Margin = new Thickness(7, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-            var t = new SwitchToggle { Content = sp, Style = Ui.St("Tab"), IsChecked = Page == page };
+            var name = label + (count >= 0 ? "  (" + count + ")" : "");
+            var t = new RailButton(label, icon, name) { Tag = page, IsChecked = Page == page };
             t.Click += (s, e) => Go(page);
             AutomationName(t, label + (count >= 0 ? " (" + count + ")" : ""));
+            into.Children.Add(t);
             return t;
         }
         // the rarer actions, in one place
@@ -297,7 +289,7 @@ namespace HallowUninstall
             DockPanel.SetDock(counts, Dock.Right); dp.Children.Add(counts);
             statusLeft = new ContentControl { Content = StatusLeft(), Focusable = false, VerticalAlignment = VerticalAlignment.Center };
             dp.Children.Add(statusLeft);
-            return new Border { Child = dp, Background = Ui.Res("Panel"), Height = 30, Padding = new Thickness(20, 0, 20, 0) };
+            return new Border { Child = dp, Height = 34, Padding = new Thickness(24, 0, 24, 0) };
         }
         UIElement StatusLeft()
         {
@@ -369,7 +361,7 @@ namespace HallowUninstall
             var quiet = apps.Count(Bulk.CanSilent);
             left.Children.Add(Muted(quiet + " uninstall quietly, " + (apps.Count - quiet) + " open their own uninstaller  ·  one after another"));
             dp.Children.Add(left);
-            return new Border { Child = dp, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10) };
+            return ActionBar(dp);
         }
         string InstalledSubText()
         {
@@ -488,8 +480,8 @@ namespace HallowUninstall
             var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
             var nt = new StackPanel { Orientation = Orientation.Horizontal };
             nt.Children.Add(T(a.Name, 13, "Text", FontWeights.SemiBold));
-            if (a.IsStore) { var ch = Chip("Store", "#8F88A0", "#8F88A0", 0x22); ch.Margin = new Thickness(8, 0, 0, 0); nt.Children.Add(ch); }
-            if (a.IsMsi) { var ch = Chip("MSI", "#8F88A0", "#8F88A0", 0x22); ch.Margin = new Thickness(8, 0, 0, 0); nt.Children.Add(ch); }
+            if (a.IsStore) { var ch = Chip("Store", "#8F959F", "#8F959F", 0x22); ch.Margin = new Thickness(8, 0, 0, 0); nt.Children.Add(ch); }
+            if (a.IsMsi) { var ch = Chip("MSI", "#8F959F", "#8F959F", 0x22); ch.Margin = new Thickness(8, 0, 0, 0); nt.Children.Add(ch); }
             name.Children.Add(nt);
             var second = Muted(string.Join("  ·  ", new[] { a.Publisher, a.Version == null ? null : "v" + a.Version, a.IsStore && a.DataBytes > 0 ? "its data " + Fmt.Size(a.DataBytes) : null }.Where(x => !string.IsNullOrEmpty(x)))); second.FontSize = 11.5; second.Margin = new Thickness(0, 2, 0, 0);
             name.Children.Add(second);
@@ -521,7 +513,7 @@ namespace HallowUninstall
         // The row's Tag is its show(on) action.
         Border HoverRow(UIElement child, string id, Func<Brush> rest, params UIElement[] actions)
         {
-            var row = new Border { Child = child, Background = rest(), CornerRadius = new CornerRadius(8) };
+            var row = new Border { Child = child, Background = rest(), CornerRadius = new CornerRadius(12) };
             Action<bool> show = on =>
             {
                 on = on || (id != null && (id == HoverId || id == CurrentId));
@@ -605,7 +597,7 @@ namespace HallowUninstall
             if (r.AntiCheatProtected > 0) expl += (expl.Length > 0 ? " " : "") + Fmt.Count(r.AntiCheatProtected, "anti-cheat driver") + (r.AntiCheatProtected == 1 ? " is" : " are") + " protected and not shown, because a game or game launcher that uses it is installed.";
             var w = Wrap(expl, "Muted"); w.FontSize = 11.5; w.Margin = new Thickness(0, 3, 12, 0); hl.Children.Add(w);
             head.Children.Add(hl);
-            sp.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
             if (open) foreach (var f in r.Advanced) sp.Children.Add(FindingRow(f, ticks, changed));
             return sp;
         }
@@ -618,7 +610,7 @@ namespace HallowUninstall
             if (extra != null) { var fe = extra as FrameworkElement; if (fe != null) fe.Margin = new Thickness(0, 0, 8, 0); DockPanel.SetDock(extra, Dock.Right); dp.Children.Add(extra); }
             var sw = Ui.Switch("Make a restore point first (asks for admin; Windows makes at most one a day)", restore, v => setRestore(v)); sw.VerticalAlignment = VerticalAlignment.Center;
             dp.Children.Add(sw);
-            return new Border { Child = dp, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10), Margin = new Thickness(0, 0, 0, 1) };
+            return ActionBar(dp);
         }
         public static string RemoveTitle(List<Finding> chosen) { return "Remove " + Fmt.Count(chosen.Count, "item") + "?"; }
         public static string RemoveWarning(List<Finding> chosen)
@@ -675,7 +667,7 @@ namespace HallowUninstall
             if (ac > 0) expl += " " + ac + (ac == 1 ? " of them is" : " of them are") + " anti-cheat: games need " + (ac == 1 ? "it" : "them") + " to start - leave " + (ac == 1 ? "it" : "them") + " alone.";
             var w = Wrap(expl, "Muted"); w.FontSize = 11.5; w.Margin = new Thickness(0, 3, 12, 0); hl.Children.Add(w);
             head.Children.Add(hl);
-            sp.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new Border { Child = head, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
             if (OrphanSysDrivers) { var none = new HashSet<string>(); foreach (var f in list) sp.Children.Add(FindingRow(f, none, null)); }
             return sp;
         }
@@ -692,7 +684,7 @@ namespace HallowUninstall
             hl.Children.Add(t);
             var w = Wrap("Extensions an app put into your browser that the app no longer looks after, or that need a helper program that's gone. Remove them in the browser itself: Open takes you to its extensions page. Hallow only reads your browsers' profiles - it never changes them.", "Muted");
             w.FontSize = 11.5; w.Margin = new Thickness(0, 3, 12, 0); hl.Children.Add(w);
-            sp.Children.Add(new Border { Child = hl, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new Border { Child = hl, Background = Ui.Res("Panel"), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 12, 12, 12), Margin = new Thickness(0, 0, 0, 6) });
             var none = new HashSet<string>();
             foreach (var f in list)
             {
@@ -949,7 +941,7 @@ namespace HallowUninstall
             DockPanel.SetDock(cancel, Dock.Right); bar.Children.Add(cancel);
             var sw = Ui.Switch("Quiet uninstalls where the app has one (no questions)", BulkSilent, v => { BulkSilent = v; Bulk.SetSilent(b, v); Rebuild(); }); sw.VerticalAlignment = VerticalAlignment.Center;
             bar.Children.Add(sw);
-            var barB = new Border { Child = bar, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10) };
+            var barB = ActionBar(bar);
             DockPanel.SetDock(barB, Dock.Bottom); dock.Children.Add(barB);
 
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
@@ -1003,9 +995,9 @@ namespace HallowUninstall
                 var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 if (item.RunningNow.Count > 0) chips.Children.Add(Badge("Running", "#FFB060", "Close " + string.Join(", ", item.RunningNow.Take(3)) + " first, or its uninstaller may fail"));
                 chips.Children.Add(item.Silent ? Badge("Quiet", "#6ED28C", item.App.IsStore ? "A Store app: removed for your account, no questions" : "Uses its quiet uninstall - no questions") :
-                    Badge("Its own window", "#8F88A0", Bulk.CanSilent(item.App) ? "Quiet uninstalls are switched off below" : "It has no quiet uninstall - answer its questions as usual"));
-                if (item.ViaHelper) chips.Children.Add(Badge("Admin", "#8F88A0", "Installed for everyone: runs in Hallow's helper, under the batch's one admin prompt"));
-                else if (item.NeedsAdmin) chips.Children.Add(Badge("Admin", "#8F88A0", "Installed for everyone: Windows shows its admin prompt for this uninstaller"));
+                    Badge("Its own window", "#8F959F", Bulk.CanSilent(item.App) ? "Quiet uninstalls are switched off below" : "It has no quiet uninstall - answer its questions as usual"));
+                if (item.ViaHelper) chips.Children.Add(Badge("Admin", "#8F959F", "Installed for everyone: runs in Hallow's helper, under the batch's one admin prompt"));
+                else if (item.NeedsAdmin) chips.Children.Add(Badge("Admin", "#8F959F", "Installed for everyone: Windows shows its admin prompt for this uninstaller"));
                 Grid.SetColumn(chips, 2); g.Children.Add(chips);
                 var drop = Ui.IconBtn("x", "Take " + item.App.Name + " out of the batch", () => { b.Items.Remove(item); AppTicks.Remove(item.App.Id); Bulk.Regroup(b); if (b.Items.Count == 0) { C.Batch = null; Go("installed"); } else Rebuild(); });
                 drop.HorizontalAlignment = HorizontalAlignment.Right; drop.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(drop, 3); g.Children.Add(drop);
@@ -1054,7 +1046,7 @@ namespace HallowUninstall
             foreach (var a in actions) acts.Children.Add(a);
             Grid.SetColumn(acts, 3); g.Children.Add(acts);
             var lit = it.State == BulkState.Running || it.State == BulkState.Paused;
-            var row = new Border { Child = g, Background = lit ? Ui.Res("Panel") : Brushes.Transparent, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 2) };
+            var row = new Border { Child = g, Background = lit ? Ui.Res("Panel") : Brushes.Transparent, CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 2) };
             return row;
         }
         UIElement BulkRunning(BulkBatch b)
@@ -1067,7 +1059,7 @@ namespace HallowUninstall
             var cur = b.Items.FirstOrDefault(i => i.State == BulkState.Running || i.State == BulkState.Paused);
             var st = Muted(cur == null ? (b.FinishedCount == b.Items.Count ? "Looking for leftovers..." : "Starting...") : cur.State == BulkState.Paused ? "Paused - a full-screen game is running" : "Now: " + cur.App.Name);
             bar.Children.Add(st);
-            var barB = new Border { Child = bar, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10) };
+            var barB = ActionBar(bar);
             DockPanel.SetDock(barB, Dock.Bottom); dock.Children.Add(barB);
 
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
@@ -1142,7 +1134,7 @@ namespace HallowUninstall
             var hist = Ui.Ghost("History", null, () => { foreach (var x in b.Items.Where(y => y.Entry != null && y.Entry.Items.Count > 0)) HistoryOpen.Add(x.Entry.Id); C.Batch = null; BulkStep = null; AppTicks.Clear(); Go("history"); });
             hist.Margin = new Thickness(4, 0, 0, 0); btns.Children.Add(hist);
             sp.Children.Add(Header("Bulk uninstall finished", Bulk.Summary(b), btns));
-            if (b.Problem != null) { var p = MessageBar(b.Problem, null); p.CornerRadius = new CornerRadius(10); p.Margin = new Thickness(0, 0, 0, 12); sp.Children.Add(p); }
+            if (b.Problem != null) { var p = MessageBar(b.Problem, null); p.CornerRadius = new CornerRadius(16); p.Margin = new Thickness(0, 0, 0, 12); sp.Children.Add(p); }
             foreach (var it in b.Items)
             {
                 string extra = null; var e = it.Entry;
@@ -1171,7 +1163,7 @@ namespace HallowUninstall
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
             sp.Children.Add(Header("History", "Everything Hallow Uninstall removed. Registry keys and startup entries come back with Restore registry backup; files and folders come back from the Recycle Bin with Restore files. Apps on a phone have their own Put back.",
                 Ui.Ghost("Removal report...", "What was removed, what was kept and why - to share when you ask for help (no user or PC name in it)", () => ShowReport(C.History.Entries)), Ui.Ghost("Open Recycle Bin", null, () => C.OpenRecycleBin())));
-            if (!string.IsNullOrEmpty(HistoryNote)) { var n = MessageBar(HistoryNote, () => { HistoryNote = null; Rebuild(); }); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
+            if (!string.IsNullOrEmpty(HistoryNote)) { var n = MessageBar(HistoryNote, () => { HistoryNote = null; Rebuild(); }); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(16); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
             if (C.History.Entries.Count == 0) sp.Children.Add(Ui.Card(Wrap("Nothing removed yet.", "Muted")));
             foreach (var e in C.History.Entries) sp.Children.Add(HistoryCard(e));
             return Scroller(sp);

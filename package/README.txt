@@ -1,4 +1,8 @@
-HALLOW UNINSTALL 1.7 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.8 - removes apps completely, leftovers included
+
+WHAT'S NEW IN 1.8
+- A NEW LOOK: neutral black or clean white, rounder corners, the pages as icons in a slim bar on the left (hover for the name).
+  Rescan, More and Settings are at the bottom of the bar. Nothing else changed.
 
 WHAT'S NEW IN 1.7
 - PHONE APPS IN HISTORY: what was removed or turned off on a phone is listed - which phone, which app, when. PUT BACK turns a

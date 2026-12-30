@@ -1,6 +1,10 @@
 # Hallow Uninstall - roadmap
 
-## 1.7 (this version)
+## 1.8 (this version)
+- **A new look** (Graphite): neutral black or clean white, rounder corners, the pages as icons in a slim bar on the left (`Rail.cs`,
+  hover for the name); Uninstalling and Bulk only while they run. No change in what it does.
+
+## 1.7
 - **Phone in History**: an entry per run (which phone, app, package, removed / turned off, when), written after every step. Put back: `pm
   enable`, or `cmd package install-existing` while the phone still has the app; only on the same phone (serial fingerprint + model); an
   honest note where Android deleted it.

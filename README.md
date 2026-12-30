@@ -7,6 +7,11 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.8
+
+- **A new look**: neutral black or clean white, rounder corners, and the pages as icons in a slim bar on the left (hover for the name
+  and the count). Rescan, More and Settings are at its bottom; Uninstalling and Bulk show there only while they run. Nothing else changed.
+
 ## What's new in 1.7
 
 - **What was done on a phone is in History**: which phone, each app by name and package, removed or turned off, and when - written down

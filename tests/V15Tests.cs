@@ -186,8 +186,20 @@ namespace HallowUninstall.Tests
             Ok(MainWindow.RemoveWarning(chosen).Contains("2 registry items are backed up"), "1.5 window: the confirmation counts shell extensions as registry items (backed up first)");
             var st = c.StatusJson();
             Ok(st.Contains("\"orphanShellExtensions\":") && st.Contains("\"browserExtensionsInfo\":5") && !st.Contains("Nimbus") && !st.Contains("chrome://"), "1.5 status.json: counts only");
+            // 1.8: every page has its icon in the bar on the left; with the two temporary ones (Uninstalling, Bulk) all still show at the smallest window
+            Func<List<RailButton>> rb = () => Tree((System.Windows.DependencyObject)win.Content).OfType<RailButton>().ToList();
+            Ok(string.Join(",", rb().Select(b => (string)b.Content).OrderBy(x => x)) == "History,Installed,More,Orphans,Phone,Rescan,Settings,Startup", "1.8 rail: Uninstalling and Bulk are only there while they run");
+            win.FlowApp = c.Apps[0]; c.Batch = new BulkBatch(); win.Rebuild(); double last = 0, room = 0; var png = System.IO.Path.Combine(Dir, "rail.png");
+            Snap.Save(win, png, win.MinWidth, win.MinHeight - 40, v =>
+            {
+                var rail = Tree(v).OfType<Rail>().First(); rail.Fit(); rail.UpdateLayout(); room = rail.ActualHeight - rail.End.ActualHeight; var p = rail.Pages.Children.OfType<RailButton>().Last();
+                last = p.TranslatePoint(new System.Windows.Point(0, p.ActualHeight), rail).Y;
+            });
+            System.IO.File.Delete(png); var all = rb(); win.FlowApp = null; c.Batch = null;
+            Ok(all.Count == 10 && all.All(b => b.Icon != null) && all.Any(b => (string)b.Content == "Uninstalling") && last > 100 && last <= room, "1.8 rail: every page has an icon, 10 buttons fit at the smallest window (" + Math.Round(last) + " of " + Math.Round(room) + ")");
+            Ok(all.Where(b => b.Badge != "").All(b => (string)b.Content == "Orphans") && all.First(b => (string)b.Content == "Orphans").Badge == RailButton.Count(c.Orphans.Items.Count), "1.8 rail: a badge only on Orphans");
             win.ClosingForQuit = true; win.Close(); Controller.Current = null;
-            Ok(Program.Version == "1.7", "1.7: version");
+            Ok(Program.Version == "1.8", "1.8: version");
         }
     }
 }

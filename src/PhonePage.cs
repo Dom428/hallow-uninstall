@@ -250,7 +250,7 @@ namespace HallowUninstall
                 (!s.UsageRead ? "The phone's usage record couldn't be read, so Hallow can't say when apps were last opened." : s.UsageFrom.HasValue ? "The phone's record of what was opened goes back to " + Fmt.Date(s.UsageFrom) + "." : "The phone doesn't say how far back its record of opened apps goes.");
             var head = Header(s.Device.Title, sub, Ui.Ghost("Read it again", "Reads the phone again (changes nothing)", () => Ph.Read(s.Device)), Ui.Ghost("Another phone", null, Ph.Look));
             DockPanel.SetDock(head, Dock.Top); outer.Children.Add(head);
-            if (s.ReadOnly != null) { var n = MessageBar(s.ReadOnly, null); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); DockPanel.SetDock(n, Dock.Top); outer.Children.Add(n); }
+            if (s.ReadOnly != null) { var n = MessageBar(s.ReadOnly, null); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(16); n.Padding = new Thickness(16, 8, 8, 8); DockPanel.SetDock(n, Dock.Top); outer.Children.Add(n); }
             var bar = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(216) });
             var sg = new Grid(); var box = new TextBox { Style = Ui.St("Search"), Text = PhoneSearch }; AutomationName(box, "Search the phone's apps");
@@ -314,8 +314,8 @@ namespace HallowUninstall
             Action<Border> chip = c => { c.HorizontalAlignment = HorizontalAlignment.Right; c.Margin = new Thickness(0, 1, 0, 1); chips.Children.Add(c); };
             if (a.Bloat != null) chip(Badge("Bloatware", "#FFB060", Cap(a.Bloat)));
             if (!a.Off && PhoneRules.LongUnused(a, s, Fmt.Clock())) chip(Badge("Long unopened", Accent.TextHex, "Not opened in a long time. " + PhoneRules.LastTip(a, s)));
-            if (a.Off) chip(Badge("Turned off", "#8F88A0", "It's still on the phone, but doesn't run or show"));
-            if (a.System) chip(Badge("Built in", "#8F88A0", "Came with the phone: it can be turned off at most, not removed"));
+            if (a.Off) chip(Badge("Turned off", "#8F959F", "It's still on the phone, but doesn't run or show"));
+            if (a.System) chip(Badge("Built in", "#8F959F", "Came with the phone: it can be turned off at most, not removed"));
             Grid.SetColumn(chips, 3); g.Children.Add(chips);
             var last = T(PhoneRules.LastText(a, s), 12, a.LastUsed.HasValue ? "Text" : "Muted", FontWeights.Normal); last.ToolTip = PhoneRules.LastTip(a, s); Grid.SetColumn(last, 4); g.Children.Add(last);
             var from = T(a.System ? "Came with the phone" : PhoneTable.InstallerName(a.Installer), 12, "Muted", FontWeights.Normal); from.ToolTip = a.System ? null : a.Installer == null ? "The phone doesn't say who installed it" : a.Installer; from.Margin = new Thickness(0, 0, 8, 0); Grid.SetColumn(from, 5); g.Children.Add(from);
@@ -339,7 +339,7 @@ namespace HallowUninstall
             var care = l.Count(a => a.Care != null);
             var hidden = l.Count - PhoneVisible().Count(a => PhoneTicks.Contains(a.Package));   // ticked under another filter: said, not forgotten
             left.Children.Add(Muted((care > 0 ? care + " to check first (money, logins or work)" : r > 0 ? "Data of removed apps on the phone goes too" : "Turned-off apps can be turned on again") + (hidden > 0 ? "  ·  " + hidden + " not in this view" : ""))); dp.Children.Add(left);
-            return new Border { Child = dp, Background = Ui.Res("Panel"), Padding = new Thickness(24, 10, 24, 10) };
+            return ActionBar(dp);
         }
 
         UIElement PhoneRunPage()
@@ -349,7 +349,7 @@ namespace HallowUninstall
             else { var back = Ui.Primary("Back to the list", () => Ph.Read(Ph.Device)); right = new UIElement[] { Ui.Ghost("Report...", "To read, copy or save", PhoneReport), Ui.Ghost("History", "What was done, and Put back where Android allows it", () => Go("history")), back }; }
             var at = r.Steps.Count(x => x.State != "waiting" && x.State != "running");
             sp.Children.Add(Header(busy ? "Working on " + r.Phone : "Done on " + r.Phone, busy ? at + " of " + r.Steps.Count + " done. Keep the phone plugged in." : PhoneWords.Summary(r), right));
-            if (r.Problem != null) { var n = MessageBar(r.Problem, null); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
+            if (r.Problem != null) { var n = MessageBar(r.Problem, null); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(16); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
             if (!busy && r.Before.Count > 0)
             {
                 var card = new StackPanel(); var top = new DockPanel(); var again = Ui.Ghost(Ph.Checking ? "Checking..." : "Check again", "Compares the phone's list of apps with the one from before the first change", Ph.CheckAgain); again.IsEnabled = !Ph.Checking && !C.Busy; DockPanel.SetDock(again, Dock.Right); top.Children.Add(again);
