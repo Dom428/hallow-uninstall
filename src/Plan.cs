@@ -23,8 +23,10 @@ namespace HallowUninstall
         public const string RestorePoint = "restore-point", ExportKey = "export-key", ExportValue = "export-value", ExportTask = "export-task",
             DisableService = "disable-service", DeleteService = "delete-service", DeleteTask = "delete-task", DeleteValue = "delete-value",
             DeleteKey = "delete-key", Recycle = "recycle", ImportReg = "import-reg",
-            StartupOnOff = "startup-on-off", TaskOnOff = "task-on-off", RestoreBin = "restore-bin";   // v1.4: the startup manager; files back from the Recycle Bin
-        public static readonly string[] Order = { RestorePoint, ExportKey, ExportValue, ExportTask, DisableService, DeleteService, DeleteTask, DeleteValue, DeleteKey, Recycle, ImportReg, StartupOnOff, TaskOnOff, RestoreBin };
+            StartupOnOff = "startup-on-off", TaskOnOff = "task-on-off", RestoreBin = "restore-bin",   // v1.4: the startup manager; files back from the Recycle Bin
+            RecreateService = "recreate-service",                                                  // v1.7: a deleted service made again from its backup (ServiceBackup.cs)
+            PhoneRemove = "phone-remove", PhoneOff = "phone-off";                                  // v1.7: History only (a phone's apps) - never a step of a plan
+        public static readonly string[] Order = { RestorePoint, ExportKey, ExportValue, ExportTask, DisableService, DeleteService, DeleteTask, DeleteValue, DeleteKey, Recycle, RecreateService, ImportReg, StartupOnOff, TaskOnOff, RestoreBin };
     }
     public class PlanStep
     {
@@ -32,6 +34,7 @@ namespace HallowUninstall
         public bool Admin;
         public bool On;        // v1.4 startup-on-off / task-on-off: switch it on (true) or off
         public string When;    // v1.4 recycle: when it went to the Recycle Bin (UTC, filled in when it ran); restore-bin: the bin item's date deleted
+        public string Sha;     // v1.7: the SHA-256 of the .reg backup - export-key: filled in when it was written; recreate-service / import-reg: what it must still be
         public bool Ok; public string Error;                           // filled in when it ran
     }
     public class RemovalPlan
@@ -184,7 +187,7 @@ namespace HallowUninstall
                     if (!InBackups(s.Backup, plan)) return "refused: the backup isn't in the backup folder";
                     if (!l.Reg.KeyExists(s.Target)) { exported.Add(s.Target); return null; }   // nothing to back up
                     var sb = new StringBuilder(); RegFile.ExportKey(l.Reg, s.Target, sb, 0);
-                    Write(s.Backup, RegFile.Document(sb.ToString()), Encoding.Unicode);
+                    Write(s.Backup, RegFile.Document(sb.ToString()), Encoding.Unicode); s.Sha = ServiceBackup.HashFile(s.Backup);
                     exported.Add(s.Target); return null;
                 }
                 case Op.ExportValue:
@@ -238,9 +241,15 @@ namespace HallowUninstall
                     if (!l.Reg.KeyExists(s.Target)) return null;
                     l.Reg.DeleteKey(s.Target); return null;
                 }
+                // ---- v1.7 a deleted service made again (never started) - everything is checked again here
+                case Op.RecreateService: return ServiceBackup.Recreate(s, plan, l);
                 case Op.ImportReg:
                 {
                     if (!InBackups(s.Target, plan) || !s.Target.EndsWith(".reg", StringComparison.OrdinalIgnoreCase) || !File.Exists(s.Target)) return "refused: not one of Hallow Uninstall's backups";
+                    if (s.Sha != null && !string.Equals(ServiceBackup.HashFile(s.Target), s.Sha, StringComparison.OrdinalIgnoreCase)) return "refused: the backup was changed since Hallow made it";
+                    // v1.7: its service couldn't be made because one with that name is there (or still being deleted): that one isn't written over
+                    var made = plan == null ? null : plan.Steps.FirstOrDefault(x => x.Op == Op.RecreateService && PathX.Same(x.Backup, s.Target));
+                    if (made != null && !made.Ok && l.Reg.KeyExists(ServiceBackup.Root + made.Target)) return "not done: " + (made.Error ?? "its service is there already");
                     // only keys Hallow is allowed to remove may be written back (a tampered file can't write anywhere else)
                     foreach (var k in RegFile.Parse(File.ReadAllText(s.Target)))
                         if (Safety.CheckKey(k.Key) != null && !ShellExts.Within(k.Key) && !k.Key.StartsWith(@"HKLM\SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase) && !Safety.RunKeys.Any(r => r.Equals(k.Key, StringComparison.OrdinalIgnoreCase)))
@@ -348,7 +357,7 @@ namespace HallowUninstall
                         foreach (var s in plan.AdminSteps.ToList())
                         {
                             var d = done.Steps.FirstOrDefault(x => x.Op == s.Op && x.Target == s.Target && x.Name == s.Name);
-                            if (d != null) { s.Ok = d.Ok; s.Error = d.Error; s.When = d.When; }
+                            if (d != null) { s.Ok = d.Ok; s.Error = d.Error; s.When = d.When; s.Sha = d.Sha ?? s.Sha; }
                         }
                     }
                     else

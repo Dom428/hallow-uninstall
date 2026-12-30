@@ -25,6 +25,7 @@ namespace HallowUninstall
         public List<string> Junk = new List<string>();                                      // what a carrier app manager installs when it's rolled back
         public Dictionary<string, string> AppearsAfter = new Dictionary<string, string>();  // package -> new package that shows up once it's changed
         public string BreakOn;                                                              // a command containing this answers with an error
+        public List<string> Elsewhere = new List<string>();                                 // v1.7: packages another profile uses too: the phone keeps them when they're removed here
         public int UnplugAfterChanges = -1;                                                 // unplugged once that many changes ran
         public List<string> Log = new List<string>(); public int Changes;
     }
@@ -44,6 +45,7 @@ namespace HallowUninstall
             if (line == "devices -l") return Text(P.DevicesText ?? "List of devices attached\n" + P.Serial + "               device product:sample model:" + P.Model + " device:sample transport_id:1\n\n");
             if (cmd.Serial != P.Serial || (P.UnplugAfterChanges >= 0 && P.Changes >= P.UnplugAfterChanges)) return Bad("adb.exe: device '" + cmd.Serial + "' not found");
             var w = line.Split(' ').Skip(3).ToArray(); var sh = string.Join(" ", w);   // after: -s <serial> shell
+            if (sh == "pm list packages --user 0 -u") return Text(string.Join("\n", P.Apps.Select(a => a.Package).Union(P.Elsewhere).Select(x => "package:" + x)) + "\n");
             if (sh.StartsWith("pm list packages"))
             {
                 var l = P.Apps.Where(a => sh.Contains(" -3") ? !a.System : sh.Contains(" -s") ? a.System : a.Off);
@@ -56,6 +58,11 @@ namespace HallowUninstall
             if (sh.StartsWith("settings get secure ")) { var n = w.Last(); return Text((n == "default_input_method" ? P.Keyboard : n == "sms_default_application" ? P.Sms : n == "dialer_default_application" ? P.Dialer : P.Accessibility) + "\n"); }
             var pkg = w.Last(); var app = P.Apps.FirstOrDefault(a => a.Package == pkg); string no;
             if (P.Refuse.TryGetValue(pkg, out no)) return Bad(no);
+            if (sh.StartsWith("cmd package install-existing --user 0 "))
+            {
+                if (app == null && !P.Elsewhere.Contains(pkg)) return Bad("android.content.pm.PackageManager$NameNotFoundException: Package " + pkg + " doesn't exist");
+                P.Changes++; Appear(pkg); if (app == null) P.Apps.Add(new FakePhoneApp { Package = pkg }); return Text("Package " + pkg + " installed for user: 0\n");
+            }
             if (sh.StartsWith("pm uninstall "))
             {
                 if (app == null) return Bad("Failure [not installed for 0]");

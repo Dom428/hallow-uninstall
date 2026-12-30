@@ -414,6 +414,19 @@ namespace HallowUninstall
         const uint NoChange = 0xFFFFFFFF;
         public void Disable(string name) { With(name, 0x2, s => ChangeServiceConfig(s, NoChange, 4, NoChange, null, null, IntPtr.Zero, null, null, null, null)); }
         public void Delete(string name) { With(name, 0x10000, s => DeleteService(s)); }
+        // v1.7: a deleted service made again from its backup. Asks for no right on it (so it couldn't even start it) and starts nothing.
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateService(IntPtr scm, string name, string display, uint access, uint type, uint start, uint error, string path, string group, IntPtr tag, byte[] deps, string account, string pwd);
+        public void Create(ServiceSpec s)
+        {
+            var deps = s.DependsOn.Length == 0 ? null : Encoding.Unicode.GetBytes(string.Join("\0", s.DependsOn) + "\0\0");
+            var scm = OpenSCManager(null, null, 0x3); if (scm == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();   // SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE
+            try
+            {
+                var h = CreateService(scm, s.Name, s.DisplayName, 0, (uint)s.Type, (uint)s.Start, (uint)s.ErrorControl, s.ImagePath, s.Group, IntPtr.Zero, deps, s.Account, null);
+                if (h == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(); CloseServiceHandle(h);
+            }
+            finally { CloseServiceHandle(scm); }
+        }
     }
 
     public class RealTasks : ITasks

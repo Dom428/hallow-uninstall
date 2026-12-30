@@ -7,6 +7,24 @@ Why it exists: on one of our PCs BlueStacks had vanished from Windows' Apps list
 its kernel driver service (`BlueStacksDrv_nxt`) stayed behind and loaded at every boot - a suspect in blue screens. Finding and removing
 that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box, safely.
 
+## What's new in 1.7
+
+- **What was done on a phone is in History**: which phone, each app by name and package, removed or turned off, and when - written down
+  while it runs, so a pulled cable or a closed app leaves a record too (that one says "Not sure"). **Put back** where Android allows it:
+  - An app that was **turned off** is turned on again, with its data.
+  - An app that was **removed** can only come back while the phone still has it, because another profile there (Secure Folder, work) uses
+    it too - and it comes back empty. Usually Android deleted it: then there's no button, and the entry says so and where to install it.
+  - Put back works on **the same phone only**: its serial number (kept as a fingerprint, never as itself) and model must match. A phone
+    that was connected over Wi-Fi can't be told apart later, so its entries have no Put back.
+- **Watch an install also notes new settings keys** under `Software` (yours, all users', 32-bit): the names of the top two levels, never
+  a value, without what Windows, drivers and shared parts keep there. Shown when you press Finish, and offered with that app's leftovers
+  later - with a `.reg` backup, and **never ticked just because they're new**.
+- **A deleted service comes back without a restart**: Restore registry backup makes it again from its backup, with the same settings.
+  **It isn't started.** Only a plain service whose program is still there and whose backup is unchanged since Hallow wrote it. Drivers,
+  anti-cheat, services inside Windows' `svchost`, ones that sign in with a password and backups from before 1.7 return after a restart,
+  as before. The confirmation says which is which, and why.
+- A registry backup that was changed since Hallow made it isn't put back any more (backups made from 1.7 on).
+
 ## What's new in 1.6
 
 - **Phone** (a new tab): clean up an **Android phone over USB**. It lists the apps on the phone with a readable name (well-known apps;
@@ -174,9 +192,9 @@ that by hand meant regedit and `sc delete`. Hallow Uninstall makes it a tick box
   maker that has no app here and no device using it, each with who made it; anti-cheat ones labelled as such.
 
 **History and undo** - every removal is listed with what was removed (and what couldn't be): **Restore registry backup** puts back the
-keys and startup entries in one click (`reg import` of Hallow's own backups; services and drivers come back after a restart), and
+keys and startup entries in one click (`reg import` of Hallow's own backups; plain services are made again at once, drivers come back after a restart - 1.7), and
 **Restore files** (1.4) puts the files and folders back from the Recycle Bin - only the items this removal sent there. **Removal
-report...** (1.4) makes a text to share when you ask for help (what was removed, what was kept and why; no user or PC name).
+report...** (1.4) makes a text to share when you ask for help (what was removed, what was kept and why; no user or PC name). Apps on a phone (1.7) are listed too, with **Put back** where it can work.
 
 **Startup apps** (1.4) - Run values (HKCU, HKLM 64 / 32-bit), the Startup folders (yours, all users') and tasks that start at log on,
 with what each starts, its publisher and signature; switch them on or off the way Task Manager does (never deleted). Anti-cheat,
@@ -275,8 +293,8 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 ## Honest limits (vs Revo Uninstaller / Bulk Crap Uninstaller)
 
 - **Watching an install is before / after, not tracing.** Revo's "traced" mode logs what an installer writes. Hallow compares two lists
-  (1.6, when you ask for it): top-level folders, services, tasks, startup entries and shortcuts - not registry settings keys or files
-  inside folders that were there already. Otherwise it looks afterwards, by names, paths and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
+  (1.6, when you ask for it): top-level folders, services, tasks, startup entries, shortcuts and (1.7) the top two levels of
+  settings keys under `Software` - not values, deeper keys or files inside folders that were there already. Otherwise it looks afterwards, by names, paths and references. Leftovers named nothing like the app (random GUID keys, COM registrations under `Classes`, file associations,
   shared DLLs) are not found - deliberately: `Classes` is never touched, except (1.5) a dead shell extension's own handler key and COM
   class key, after a .reg backup and only while its DLL is still gone.
 - **Bulk uninstall runs each app's own uninstaller.** The machine-wide ones share one admin prompt (1.3), and the leftover removal is one
@@ -286,8 +304,10 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 - **Measured sizes** are what's in the app's folder (and a Store app's data folder) - not its settings elsewhere, and nothing behind a
   junction; an app with no known folder stays "-".
 - **Phones (1.6)**: Android over USB only, one phone at a time, the phone's main user only (a copy in Secure Folder or a work profile
-  stays). "Last opened" is the phone's own count. There's no undo for a removed app: install it again from its store. Turning an app
-  off can be undone by a phone update.
+  stays). "Last opened" is the phone's own count. A removed app can rarely be put back (1.7: only while another profile on
+  the phone still uses it) and never its data: install it again from its store. A phone update can turn a turned-off app on again.
+- **Services made again (1.7)** get their settings back, not custom permissions somebody set on the service itself: Windows gives it the
+  usual ones, at least until the next restart.
 - **No deep file search** of the whole disk; only the usual places (Program Files x2, `AppData\Local\Programs`, ProgramData, AppData
   Roaming / Local / LocalLow, Documents, Start menu, Desktop).
 - **Store apps**: removed for your account only (not provisioned for new users); their install dates aren't shown; a name or publisher
@@ -323,7 +343,7 @@ Its own uninstaller asks whether to keep history and backups (`%LOCALAPPDATA%\Ha
 
 ```powershell
 .\build.ps1 -Tests        # HallowUninstall.exe + tests\UninstallTests.exe (Windows' own csc, C# 5)
-tests\UninstallTests.exe  # 639 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
+tests\UninstallTests.exe  # 754 checks on a FAKE world in %TEMP% - nothing on this PC is read or changed
 .\HallowUninstall.exe --snap snaps   # every page, dark and light, 1200 and 860 px (the minimum), plus the confirmation dialogs, from a made-up PC (Demo.cs)
 .\HallowUninstall.exe --probe [folder] # read-only counts from this PC (developer check)
 ```

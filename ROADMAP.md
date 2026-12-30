@@ -1,6 +1,15 @@
 # Hallow Uninstall - roadmap
 
-## 1.6 (this version)
+## 1.7 (this version)
+- **Phone in History**: an entry per run (which phone, app, package, removed / turned off, when), written after every step. Put back: `pm
+  enable`, or `cmd package install-existing` while the phone still has the app; only on the same phone (serial fingerprint + model); an
+  honest note where Android deleted it.
+- **Watch an install: settings keys** under `Software` (HKCU, HKLM, WOW6432Node): top two levels, names only, noise left out; offered with
+  the leftovers, never ticked when that's the only sign.
+- **Deleted services made again without a restart** (SCM `CreateService`) from their .reg backup, never started: strict check of the backup
+  (its hash, only that service, its program still there); drivers, anti-cheat, svchost services and password accounts as before.
+
+## 1.6
 - **Phone** (new tab): an Android phone over USB through an adb.exe already on the PC (never bundled, downloaded or killed): apps with last
   opened / installed by / bloatware / built in; remove user apps, turn built-in extras off and on (never `pm uninstall` on a built-in
   app); default apps, device admins, parts the phone needs and Hallow apps locked; lists compared before and after; report.
@@ -65,17 +74,16 @@
 - History with one-click registry restore; anti-cheat protection (Advanced only, never ticked).
 - Family: pipe, status.json (counts only), theme, crash reports, updater, --snap.
 
-## 1.7 - next
-- Re-create deleted services from their .reg backup without a restart (SCM `CreateService` from the backed-up values).
+## 1.8 - next
 - Shell extensions: per-file-type handlers (`.ext` / ProgIDs), icon overlay handlers, and Windows 11's packaged context-menu handlers.
 - ~~Startup manager~~, ~~Restore files from the Recycle Bin~~, ~~removal report~~ - done in 1.4; ~~browser and shell extensions~~,
   ~~catalog-signed drivers and their devices~~ - done in 1.5.
 
 
 ## Later / ideas
-- ~~Install tracing~~ - done in 1.6 as before / after lists (top-level folders, services, tasks, startup, shortcuts). Still open: settings
-  keys under `Software`.
-- Phone: a removed app's entry in History; phones over Wi-Fi debugging.
+- ~~Install tracing~~ - done in 1.6 as before / after lists (top-level folders, services, tasks, startup, shortcuts), ~~settings keys
+  under `Software`~~ - done in 1.7.
+- Phone: ~~a removed app's entry in History~~ - done in 1.7; phones over Wi-Fi debugging.
 - ~~A Hallow Hub card~~ - done (Hub has an Uninstall card).
 - Ask Hallow Shield whether an orphan driver is known-bad (if Shield grows a driver list).
 

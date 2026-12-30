@@ -24,14 +24,14 @@ using System.Windows.Threading;
 [assembly: AssemblyProduct("Hallow Uninstall")]
 [assembly: AssemblyCompany("Hallow")]
 [assembly: AssemblyDescription("Removes apps completely, leftovers included - and finds what Windows forgot")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
 
 namespace HallowUninstall
 {
     public static class Program
     {
-        public const string Version = "1.6";
+        public const string Version = "1.7";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -367,19 +367,19 @@ namespace HallowUninstall
                 }));
             }) { IsBackground = true, Name = "remove" }.Start();
         }
+        public string RestoreNote;   // v1.7: what the last registry restore did, when it went well
         public void RestoreBackup(HistoryEntry e, Action<string> done)
         {
-            var plan = History.RestorePlan(e); if (plan == null) { done("There's no registry backup to restore."); return; }
+            var what = RegRestore.For(History, e, L); var plan = what.Plan; RestoreNote = null; if (plan == null) { done("There's no registry backup to restore."); return; }
             Busy = true; Fire();
             new Thread(() =>
             {
                 string problem = null;
                 try { problem = Remover.Run(plan, L, Launcher, HelperExe, null, () => L.IsFake && Paths.FakeWorld != null ? FakeWorld.Load(Paths.FakeWorld) : null); } catch (Exception x) { problem = Crash.NoPaths(x.Message); }
-                var bad = plan.Steps.Count(s => !s.Ok);
                 ui.BeginInvoke(new Action(() =>
                 {
-                    if (problem == null && bad == 0) { e.Restored = true; History.Save(); }
-                    Busy = false; Fire(); done(problem ?? (bad > 0 ? bad + " backup file(s) couldn't be restored." : null)); Rescan();
+                    bool ok; var said = what.Result(problem, out ok); if (ok) { e.Restored = true; History.Save(); RestoreNote = said; }
+                    Busy = false; Fire(); done(ok ? null : said); Rescan();
                 }));
             }) { IsBackground = true, Name = "restore" }.Start();
         }

@@ -2,7 +2,7 @@
 // tested on a FAKE world (Fakes.cs) and the real layers (Real.cs) are only ever made outside test mode and --snap.
 //   IRegistry    HKLM / HKCU keys (always the 64-bit view; 32-bit entries are read under SOFTWARE\WOW6432Node)
 //   IFileSystem  folders, files, shortcuts - and the Recycle Bin (nothing is ever deleted for good)
-//   IServices    services and kernel drivers (read from the registry; disable / delete through the Service Control Manager)
+//   IServices    services and kernel drivers (read from the registry; disable / delete / make again through the Service Control Manager)
 //   ITasks       scheduled tasks (Task Scheduler COM)
 //   IPackages    Store / MSIX apps (read: Get-AppxPackage, remove: Remove-AppxPackage = PackageManager.RemovePackageAsync)
 //   IProcesses   the apps' own uninstallers, msiexec, reg import, a restore point; is a full-screen game running, is an app in use
@@ -82,6 +82,7 @@ namespace HallowUninstall
         List<ServiceInfo> All();
         void Disable(string name);                 // ChangeServiceConfig(SERVICE_DISABLED)
         void Delete(string name);                  // DeleteService (gone at the next restart if it's running)
+        void Create(ServiceSpec s);                // v1.7: CreateService - made, never started
     }
 
     public class TaskInfo { public string Path, Command, Arguments; public bool Enabled; public bool AtLogon; }   // AtLogon (v1.4): it has an "at log on" trigger

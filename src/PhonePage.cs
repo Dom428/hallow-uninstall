@@ -65,13 +65,24 @@ namespace HallowUninstall
         public void Change(List<PhoneStep> steps)
         {
             if (Working || C.Busy || Device == null || steps.Count == 0) return;
-            var run = new PhoneRun { Steps = steps, Phone = Device.Title, Started = Fmt.Clock() }; var serial = Device.Serial;
+            var run = new PhoneRun { Steps = steps, Phone = Device.Title, Started = Fmt.Clock() }; var serial = Device.Serial; var dev = Device;
             Run = run; Stop = false; State = "running"; C.SetBusy(true); Show(); bool ended = false;
             Async(() =>
             {
-                try { new PhoneRunner(Adb, Exe, serial).Go(run, () => Stop, () => { if (!C.SnapMode) ui.BeginInvoke(new Action(() => { if (!ended) Show(); })); }); }
+                try { new PhoneRunner(Adb, Exe, serial).Go(run, () => Stop, () => { if (!C.SnapMode) ui.BeginInvoke(new Action(() => { if (ended) return; PhoneHistory.Record(C.History, run, dev); Show(); })); }); }
                 catch (Exception e) { run.Problem = "It stopped: " + Crash.NoPaths(e.Message); foreach (var s in run.Steps.Where(x => x.State == "waiting" || x.State == "running")) { s.Message = s.State == "running" ? "Hallow can't tell whether this one went through. Look on the phone." : "Not done."; s.State = s.State == "running" ? "unsure" : "notdone"; } }
-            }, () => { ended = true; State = "done"; Error = null; C.SetBusy(false); Show(); });
+            }, () => { ended = true; State = "done"; Error = null; PhoneHistory.Record(C.History, run, dev); C.SetBusy(false); Show(); });
+        }
+        // v1.7: from History - finds the same phone and puts one app back; the Phone page's list is read again if it's that phone's
+        public void PutBack(HistoryEntry e, HistoryItem i, Action<string> done)
+        {
+            if (Working || C.Busy || !PhoneHistory.CanPutBack(e, i)) return;
+            PutBackResult r = null; C.SetBusy(true);
+            Async(() => { try { r = PhoneHistory.PutBack(Adb, C.S.AdbPath, e, i); } catch (Exception x) { r = new PutBackResult { Message = "It stopped: " + Crash.NoPaths(x.Message) + " Look on the phone.", Left = i.Left }; } }, () =>
+            {
+                if (r.Back) PhoneHistory.MarkBack(C.History, e.PhoneId, i.Op, i.Target); i.Left = r.Left; C.History.Save(); C.SetBusy(false); done(r.Message);
+                if (r.Changed && State == "list" && Device != null && Device.Serial == r.Serial) Read(Device);
+            });
         }
         public void CheckAgain()
         {
@@ -129,7 +140,7 @@ namespace HallowUninstall
         {
             if (a == null || !a.CanTurnOn || C.Busy || Ph.Working) return;
             if (!C.SnapMode && !Paths.TestMode && !AskDialog.Confirm(this, PhoneWords.OnTitle(a), PhoneWords.OnText(a), "Turn on", false)) return;
-            Ph.Change(new List<PhoneStep> { new PhoneStep { Package = a.Package, Name = a.Name, Do = PhoneDo.TurnOn } });
+            PhoneTicks.Remove(a.Package); Ph.Change(new List<PhoneStep> { new PhoneStep { Package = a.Package, Name = a.Name, Do = PhoneDo.TurnOn } });
         }
         void ChooseAdb()
         {
@@ -335,7 +346,7 @@ namespace HallowUninstall
         {
             var r = Ph.Run; var busy = Ph.State == "running"; var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) }; UIElement[] right;
             if (busy) { var stop = Ui.Ghost(Ph.Stop ? "Stopping after this one" : "Stop after this one", "The one running now is finished first", () => { Ph.Stop = true; Rebuild(); }); stop.IsEnabled = !Ph.Stop; right = new UIElement[] { stop }; }
-            else { var back = Ui.Primary("Back to the list", () => Ph.Read(Ph.Device)); right = new UIElement[] { Ui.Ghost("Report...", "To read, copy or save", PhoneReport), back }; }
+            else { var back = Ui.Primary("Back to the list", () => Ph.Read(Ph.Device)); right = new UIElement[] { Ui.Ghost("Report...", "To read, copy or save", PhoneReport), Ui.Ghost("History", "What was done, and Put back where Android allows it", () => Go("history")), back }; }
             var at = r.Steps.Count(x => x.State != "waiting" && x.State != "running");
             sp.Children.Add(Header(busy ? "Working on " + r.Phone : "Done on " + r.Phone, busy ? at + " of " + r.Steps.Count + " done. Keep the phone plugged in." : PhoneWords.Summary(r), right));
             if (r.Problem != null) { var n = MessageBar(r.Problem, null); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }

@@ -16,7 +16,7 @@ namespace HallowUninstall
 {
     // the list: area -> what's in it. An area that couldn't be read is left out (then nothing in it can look new)
     public class WatchSnap { public string Time; public Dictionary<string, List<string>> Areas = new Dictionary<string, List<string>>(); }
-    public class WatchItem { public string Kind, Target, ValueName; }   // Kind: folder | shortcut | service | task | startup
+    public class WatchItem { public string Kind, Target, ValueName; }   // Kind: folder | shortcut | service | task | startup | key (v1.7)
     public class WatchRecord
     {
         public string AppId, App, Started, Ended; public int NewApps = 1;
@@ -45,6 +45,7 @@ namespace HallowUninstall
             add(Tasks, true, () => l.Tasks.All().Select(x => x.Path));
             add(Startup, false, () => Safety.RunKeys.SelectMany(k => l.Reg.ValueNames(k).Where(n => n.Length > 0).Select(n => k + Sep + n)));
             add(Shortcuts, false, () => new[] { e.UserStartMenu, e.CommonStartMenu }.Where(x => x != null).SelectMany(x => l.Fs.FilesDeep(Path.Combine(x, "Programs"), ".lnk", 5000)));
+            foreach (var d in WatchKeys.Roots) { var root = d; add(WatchKeys.Prefix + root, false, () => WatchKeys.Take(l.Reg, root)); }   // v1.7: settings keys, names only
             return s;
         }
         static List<string> New(WatchSnap a, WatchSnap b, string area)
@@ -66,15 +67,16 @@ namespace HallowUninstall
             var fresh = New(before, after, Services); if (fresh.Count > 0) items.AddRange(l.Svc.All().Where(s => fresh.Contains(s.Name, IC) && Safety.CheckService(s, e, l.Fs) == null).Select(s => new WatchItem { Kind = "service", Target = s.Name }));
             items.AddRange(New(before, after, Tasks).Where(t => Safety.CheckTask(t) == null).Select(t => new WatchItem { Kind = "task", Target = t }));
             foreach (var v in New(before, after, Startup)) { int i = v.IndexOf(Sep, StringComparison.Ordinal); var k = v.Substring(0, i); var n = v.Substring(i + Sep.Length); if (Safety.CheckValue(k, n) == null) items.Add(new WatchItem { Kind = "startup", Target = k, ValueName = n }); }
+            foreach (var area in after.Areas.Keys.Where(k => k.StartsWith(WatchKeys.Prefix, StringComparison.Ordinal) && before.Areas.ContainsKey(k))) items.AddRange(WatchKeys.New(before, after, area, New(before, after, area)));
             foreach (var k in apps) r.Add(new WatchRecord { AppId = k, App = l.Reg.Get(k, "DisplayName").Text, Started = before.Time, Ended = after.Time, NewApps = apps.Count, Items = items.ToList() });
             return r;
         }
         public static string Summary(IList<WatchRecord> r)
         {
             if (r.Count == 0) return "No new app appeared in Windows' list, so nothing was kept. (An update of an app you already had, or a program with no entry there, can't be watched.)";
-            var i = r[0].Items; Func<string, string, string> n = (k, one) => { var c = i.Count(x => x.Kind == k); return c == 0 ? null : Fmt.Count(c, one); };
-            var parts = new[] { n("folder", "folder"), n("service", "service"), n("task", "scheduled task"), n("startup", "startup entry"), n("shortcut", "shortcut") }.Where(x => x != null).Select(x => x.Replace("entrys", "entries")).ToList();
-            return "Noted for " + string.Join(", ", r.Select(x => x.App)) + ": " + (parts.Count == 0 ? "nothing besides the app itself." : string.Join(", ", parts) + " appeared.") + " When you uninstall " + (r.Count == 1 ? "it" : "one of them") + " with Hallow, whatever is still there is shown.";
+            var i = r[0].Items; var keys = WatchKeys.Top(i); Func<string, string, string> n = (k, one) => { var c = i.Count(x => x.Kind == k); return c == 0 ? null : Fmt.Count(c, one); };
+            var parts = new[] { n("folder", "folder"), n("service", "service"), n("task", "scheduled task"), n("startup", "startup entry"), n("shortcut", "shortcut"), keys.Count == 0 ? null : Fmt.Count(keys.Count, "settings key") }.Where(x => x != null).Select(x => x.Replace("entrys", "entries")).ToList();
+            return "Noted for " + string.Join(", ", r.Select(x => x.App)) + ": " + (parts.Count == 0 ? "nothing besides the app itself." : string.Join(", ", parts) + " appeared.") + WatchKeys.Names(keys) + " When you uninstall " + (r.Count == 1 ? "it" : "one of them") + " with Hallow, whatever is still there is shown.";
         }
     }
 
@@ -124,7 +126,7 @@ namespace HallowUninstall
             List<ServiceInfo> svc = null; List<TaskInfo> tasks = null;
             foreach (var i in rec.Items)
             {
-                Finding f = null;
+                Finding f = null; int since = 0;
                 if (i.Kind == "folder" || i.Kind == "shortcut")
                 {
                     var p = PathX.Norm(i.Target); if (p == null || Safety.CheckPath(p, l.Env) != null || Safety.UnderShared(p, l.Env) || othersOwn(p)) continue;
@@ -152,11 +154,12 @@ namespace HallowUninstall
                     var file = PathX.TargetFile(v.Text, l.Env); if ((file != null && othersOwn(file)) || nameOfOther(i.ValueName)) continue;
                     f = new Finding { Kind = FindKind.Startup, Target = i.Target, ValueName = i.ValueName, Title = i.ValueName, Detail = file };
                 }
+                else if (i.Kind == "key") f = WatchedKey(l, app, others, r, rec, i.Target, nameOfOther, out since);
                 if (f == null) continue;
                 var known = r.All.FirstOrDefault(x => string.Equals(x.Id, f.Id, StringComparison.OrdinalIgnoreCase));
                 if (known != null) { known.Reason = (known.Reason ?? "").TrimEnd('.') + "; " + sure; continue; }
                 if (f.Kind == FindKind.Folder) f.Size = l.Fs.Size(f.Target, 20000);
-                f.Confidence = Conf.Medium; f.Reason = why;   // Medium: never ticked for you
+                f.Confidence = Conf.Medium; f.Reason = why + (since > 0 ? ". " + Fmt.Count(since, "key") + " in it " + (since == 1 ? "was" : "were") + " made since then" : "");   // Medium: never ticked for you
                 Place(r, f, f.Kind == FindKind.Folder ? AntiCheat.ForFolder(f.Target) : f.Kind == FindKind.Service || f.Kind == FindKind.Driver ? AntiCheat.ForService(f.Target, f.Title, f.Detail) : null, others, l.Fs);
             }
         }
@@ -165,7 +168,7 @@ namespace HallowUninstall
     public partial class MainWindow
     {
         public const string WatchTitle = "Watch an install?";
-        public const string WatchText = "For exact leftovers later. Hallow notes what's there now - the list of apps, the folders in Program Files, ProgramData and AppData, services, tasks, startup entries and Start menu shortcuts. Names only, kept on this PC.\n\nThen run the installer as usual, and press Finish here when it's done.\n\nNothing is changed or blocked, and nothing runs in between. Close other installers and updates first: what they make would be noted too.";
+        public const string WatchText = "For exact leftovers later. Hallow notes what's there now - the list of apps, the folders in Program Files, ProgramData and AppData, services, tasks, startup entries, Start menu shortcuts, and the names of settings keys in the registry (never what's in them). Names only, kept on this PC.\n\nThen run the installer as usual, and press Finish here when it's done.\n\nNothing is changed or blocked, and nothing runs in between. Close other installers and updates first: what they make would be noted too.";
         public void StartWatch() { if (C.Busy || C.Watches.Watching) return; if (!C.SnapMode && !Paths.TestMode && !AskDialog.Confirm(this, WatchTitle, WatchText, "Start watching", false)) return; C.StartWatch(); if (Page != "installed") Go("installed"); }
         System.Windows.UIElement WatchCard()
         {

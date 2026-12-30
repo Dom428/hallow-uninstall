@@ -1,6 +1,16 @@
-HALLOW UNINSTALL 1.6 - removes apps completely, leftovers included
+HALLOW UNINSTALL 1.7 - removes apps completely, leftovers included
 
-WHAT'S NEW IN 1.6
+WHAT'S NEW IN 1.7
+- PHONE APPS IN HISTORY: what was removed or turned off on a phone is listed - which phone, which app, when. PUT BACK turns a
+  turned-off app on again. A removed app can only be put back while the phone still has it (another profile there uses it), and it
+  comes back empty; otherwise Android deleted it, and the entry says so. Only on the same phone: connect it with its USB cable.
+- WATCH AN INSTALL also notes new settings keys in the registry (names only) and offers them when you uninstall the app. Never
+  ticked for you just because they're new.
+- DELETED SERVICES COME BACK WITHOUT A RESTART with "Restore registry backup". They're made again, not started. Drivers and some
+  others still need the restart - the question before it says which, and why.
+- A registry backup that was changed since Hallow made it isn't put back any more.
+
+NEW IN 1.6
 - PHONE (new tab): clean up an Android phone over USB. See what's on it, when each app was last opened and who installed it;
   bloatware is marked. Apps you installed can be REMOVED; built-in apps are only TURNED OFF (and on again) - never uninstalled,
   because that just resets them, and some then install junk again. Your home screen, keyboard, phone, messages and other default
@@ -76,7 +86,7 @@ WHAT IT DOES
   point at missing files. Each with how sure Hallow is, and why. Nothing is ticked for you.
 - STARTUP APPS: what starts when you sign in - switch it on or off like Task Manager (never deleted; protected ones can't be).
 - HISTORY: everything removed, with one-click "Restore registry backup", "Restore files" from the Recycle Bin, and a removal
-  report to share.
+  report to share. Apps on a phone have "Put back" where Android allows it.
 
 
 SAFE BY DESIGN

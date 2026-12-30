@@ -48,6 +48,7 @@ namespace HallowUninstall
         public string FailBinRestore;                          // tests: make putting back from the bin fail
         public Dictionary<string, string> CatalogSigners = new Dictionary<string, string>();   // v1.5: file -> who signed the catalog that vouches for it
         public List<string> Opened = new List<string>();       // v1.5: programs "started" without waiting (a browser's extensions page)
+        public string FailCreateService;                       // v1.7 tests: Windows refuses to make a service
         public FakePhone Phone;                                // v1.6: the made-up phone (null: no adb.exe on this PC)
 
         static readonly StringComparer IC = StringComparer.OrdinalIgnoreCase;
@@ -249,6 +250,14 @@ namespace HallowUninstall
             var s = Find(name); W.Services.Remove(s);
             W.Keys.Remove(@"HKLM\SYSTEM\CurrentControlSet\Services\" + name);
             W.Log.Add("delete-service " + name);
+        }
+        public void Create(ServiceSpec s)
+        {
+            if (W.FailCreateService != null) throw new InvalidOperationException(W.FailCreateService);
+            var k = ServiceBackup.Root + s.Name; if (W.Keys.ContainsKey(k)) throw new InvalidOperationException("The specified service already exists");
+            W.Services.Add(new ServiceInfo { Name = s.Name, DisplayName = s.DisplayName, ImagePath = s.ImagePath, Type = s.Type, Start = s.Start });
+            W.SetValue(k, "ImagePath", RegValue.X(s.ImagePath)); W.SetValue(k, "Type", RegValue.D(s.Type)); W.SetValue(k, "Start", RegValue.D(s.Start)); W.SetValue(k, "ErrorControl", RegValue.D(s.ErrorControl));
+            W.Log.Add("create-service " + s.Name + " as " + (s.Account ?? "LocalSystem") + (s.DependsOn.Length > 0 ? " after " + string.Join(",", s.DependsOn) : ""));
         }
     }
 

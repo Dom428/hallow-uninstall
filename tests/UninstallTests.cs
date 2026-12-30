@@ -67,6 +67,7 @@ namespace HallowUninstall.Tests
                 V15();          // tests\V15Tests.cs (1.5)
                 PhoneTests();   // tests\PhoneTests.cs (1.6)
                 WatchTests();   // tests\WatchTests.cs (1.6)
+                V17();          // tests\V17Tests.cs (1.7)
                 CloseQuits();   // tests\QuitTests.cs (1.3.1: closing the window no longer crashes) - last: quitting stops the app's pipe
             }
             catch (Exception e) { fail++; Console.WriteLine("FAIL exception: " + e); }

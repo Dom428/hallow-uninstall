@@ -32,12 +32,12 @@ namespace HallowUninstall
                 sb.AppendLine(thin);
                 var done = e.Items.Where(i => i.Op != Op.RestorePoint && !i.Op.StartsWith("export") && i.Op != Op.DisableService).ToList();
                 var ok = done.Where(i => i.Ok).ToList(); var bad = done.Where(i => !i.Ok).ToList();
-                sb.AppendLine("Removed (" + ok.Count + "):");
+                sb.AppendLine((e.Phone != null ? "Done on the phone (" : "Removed (") + ok.Count + "):");
                 if (ok.Count == 0) sb.AppendLine("  (nothing)");
-                foreach (var i in ok) sb.AppendLine("  [ok] " + Pad(What(i), 34) + i.Target + (i.Op == Op.Recycle ? (i.Back ? "  (put back from the bin since)" : "") : ""));
+                foreach (var i in ok) sb.AppendLine("  [ok] " + Pad(What(i), 34) + i.Target + (!i.Back ? "" : i.Op == Op.Recycle ? "  (put back from the bin since)" : "  (put back since)"));
                 if (bad.Count > 0)
                 {
-                    sb.AppendLine("Couldn't remove (" + bad.Count + "):");
+                    sb.AppendLine((e.Phone != null ? "Not sure (" : "Couldn't remove (") + bad.Count + "):");
                     foreach (var i in bad) sb.AppendLine("  [!!] " + Pad(What(i), 34) + i.Target + "  -  " + (i.Error ?? "failed"));
                 }
                 var kept = e.Kept ?? new List<HistoryItem>();
@@ -49,6 +49,7 @@ namespace HallowUninstall
                 if (e.AntiCheatProtected > 0) sb.AppendLine("Protected: " + Fmt.Count(e.AntiCheatProtected, "anti-cheat driver") + " not offered at all (a game or game launcher that uses " + (e.AntiCheatProtected == 1 ? "it" : "them") + " is installed).");
                 var notes = new List<string>();
                 if (e.Items.Any(i => i.Op == Op.RestorePoint)) notes.Add(e.RestorePoint ? "restore point made" : "no restore point (Windows refused)");
+                if (e.Items.Any(i => i.Ok && i.Op == Op.PhoneRemove)) notes.Add("a removed phone app's data on the phone went with it");
                 if (e.RegBackups.Count > 0) notes.Add("registry backup saved" + (e.Restored ? ", and restored since" : ""));
                 if (e.Items.Any(i => i.Op == Op.DeleteService && i.Ok)) notes.Add("services / drivers were disabled before they were deleted (gone after a restart)");
                 if (notes.Count > 0) sb.AppendLine("Notes: " + string.Join("; ", notes) + ".");
@@ -69,6 +70,7 @@ namespace HallowUninstall
                 case Op.DeleteTask: return "Scheduled task deleted";
                 case Op.DeleteValue: return k + " deleted";
                 case Op.DeleteKey: return k + " deleted";
+                case Op.PhoneRemove: return "App removed (" + (i.Display ?? "?") + ")"; case Op.PhoneOff: return "App turned off (" + (i.Display ?? "?") + ")";
             }
             return k + " (" + i.Op + ")";
         }

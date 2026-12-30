@@ -19,11 +19,14 @@ namespace HallowUninstall
         public bool Back;     // v1.4 recycle: put back from the Recycle Bin since
         public string Why;    // v1.4 kept: why it wasn't removed (not ticked: its confidence and the reason Hallow gave)
         public string Ref;    // v1.4 kept: the finding it was (to take it off when it's removed after all)
+        public string Sha;    // v1.7: the backup file's SHA-256, taken when it was written
+        public string Left, Installer; public bool Unsure;   // v1.7 phone: does the phone still have a removed app itself ("yes" / "no" / null = not known); who installed it; the phone stopped answering
     }
     public class HistoryEntry
     {
         public string Id, Time, App, BackupDir, Problem;
         public string Batch, Outcome, Why;   // v1.2 bulk uninstall: the batch, how its uninstaller went (BulkState) and why (BulkWhy); null for older entries
+        public string Phone, PhoneId;        // v1.7: done on this phone (its model; a fingerprint of its serial number, null = can't be told apart) - PhoneHistory.cs
         public bool RestorePoint, Restored;
         public List<HistoryItem> Items = new List<HistoryItem>();
         public List<HistoryItem> Kept = new List<HistoryItem>();   // v1.4: what was offered but left (not ticked) - for the removal report
@@ -69,7 +72,7 @@ namespace HallowUninstall
             foreach (var s in plan.Steps)
             {
                 // the export step's backup belongs to the item it protects
-                e.Items.Add(new HistoryItem { Kind = s.Kind, Display = s.Display, Target = s.Name == null ? s.Target : s.Target + " | " + s.Name, Op = s.Op, Backup = s.Ok && File.Exists(s.Backup ?? "") ? s.Backup : null, Ok = s.Ok, Error = s.Error, When = s.When });
+                e.Items.Add(new HistoryItem { Kind = s.Kind, Display = s.Display, Target = s.Name == null ? s.Target : s.Target + " | " + s.Name, Op = s.Op, Backup = s.Ok && File.Exists(s.Backup ?? "") ? s.Backup : null, Ok = s.Ok, Error = s.Error, When = s.When, Sha = s.Ok ? s.Sha : null });
             }
             if (offered != null) e.Kept = Kept(offered, chosen);
             Entries.Insert(0, e); Save();

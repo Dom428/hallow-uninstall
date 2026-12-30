@@ -49,7 +49,7 @@ namespace HallowUninstall
                         var chosen = c.Orphans.All.Where(f => w.OrphanTicks.Contains(f.Id)).ToList();
                         var d = new AskDialog(null, MainWindow.RemoveTitle(chosen), MainWindow.RemoveWarning(chosen), "Remove", true);
                         Snap.Save(d, Path.Combine(dir, "confirm-remove-" + look + ".png"), 480, 0); d.Close();
-                        d = new AskDialog(null, MainWindow.RestoreTitle, MainWindow.RestoreText, "Restore", false);
+                        d = new AskDialog(null, MainWindow.RestoreTitle, new RegRestore { Now = { "Nimbus VPN Service" }, Later = { "BlueStacks Hypervisor (it's a driver)", "Glimmer Update Service (its program isn't there - put its files back first)" } }.Text(), "Restore", false);
                         Snap.Save(d, Path.Combine(dir, "confirm-restore-" + look + ".png"), 480, 0); d.Close();
                     }
                     Done(w);
@@ -173,14 +173,20 @@ namespace HallowUninstall
             w.SetValue(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "osrt", RegValue.S("\"" + dir + "\\orchard.exe\" --tray"));
             w.Effects[dir + @"\unins000.exe"] = new FakeEffect { Keys = { key }, Files = { dir + @"\orchard.exe", dir + @"\unins000.exe" }, Dirs = { dir } };
         }
+        // v1.7: and the settings keys it made (one more while Windows was busy with something of its own)
+        public static void WatchedKeys(FakeWorld w)
+        {
+            w.SetValue(@"HKCU\Software\osrt\Session", "Secret", RegValue.S("never read")); w.SetValue(@"HKLM\SOFTWARE\Orchard Software\Orchard Studio", "Path", RegValue.S("x")); w.SetValue(@"HKLM\SOFTWARE\WOW6432Node\Quillmark\Shared", "v", RegValue.D(1));
+            w.SetValue(@"HKCU\Software\Microsoft\NewWindowsThing", "x", RegValue.D(1)); w.SetValue(@"HKLM\SOFTWARE\NVIDIA Corporation\NewDriver", "x", RegValue.D(1));
+        }
         static void WatchSnaps(string dir, string tag, string look, int wide, double h)
         {
             Controller c; MainWindow w; Make(out c, out w); w.StartWatch(); w.Go("installed"); Snap.Save(w, Path.Combine(dir, "watch-" + tag + ".png"), wide, h);
             if (wide == 1200) { var d = new AskDialog(null, MainWindow.WatchTitle, MainWindow.WatchText, "Start watching", false); Snap.Save(d, Path.Combine(dir, "watch-confirm-" + look + ".png"), 480, 0); d.Close(); }
-            WatchedInstall(FakeLayers.WorldOf(c.L)); c.FinishWatch(); w.Go("installed"); Snap.Save(w, Path.Combine(dir, "watch-finished-" + tag + ".png"), wide, h);
+            WatchedInstall(FakeLayers.WorldOf(c.L)); WatchedKeys(FakeLayers.WorldOf(c.L)); c.FinishWatch(); w.Go("installed"); Snap.Save(w, Path.Combine(dir, "watch-finished-" + tag + ".png"), wide, h);
             c.Message = null; w.Go("settings"); Snap.Save(w, Path.Combine(dir, "settings-full-" + tag + ".png"), wide, 0);
             var a = c.Apps.First(x => x.Name == "Orchard Studio"); AppUninstaller.Run(c.L, a, false, null); w.StartFlow(a); w.SetLeftovers(c.LeftoversOf(a)); w.Go("uninstall");
-            Snap.Save(w, Path.Combine(dir, "watch-leftovers-" + tag + ".png"), wide, h); Done(w);
+            Snap.Save(w, Path.Combine(dir, "watch-leftovers-" + tag + ".png"), wide, h); Snap.Save(w, Path.Combine(dir, "watch-leftovers-full-" + tag + ".png"), wide, 0); Done(w);
         }
         static void MakePhone(FakePhone p, out Controller c, out MainWindow w)
         {
@@ -192,7 +198,8 @@ namespace HallowUninstall
         static void PhoneSnaps(string dir, string tag, string look, int wide, double h)
         {
             Controller c; MainWindow w; var now = Fmt.Now; Fmt.Now = new DateTime(2026, 12, 26, 10, 15, 0);
-            MakePhone(FakeAdb.Demo(), out c, out w); Snap.Save(w, Path.Combine(dir, "phone-start-" + tag + ".png"), wide, h);
+            var mine = FakeAdb.Demo(); mine.Elsewhere.Add("com.hulu.plus");   // v1.7: another profile uses it too, so it can be put back
+            MakePhone(mine, out c, out w); Snap.Save(w, Path.Combine(dir, "phone-start-" + tag + ".png"), wide, h);
             c.Phone.Look(); Snap.Save(w, Path.Combine(dir, "phone-list-" + tag + ".png"), wide, h);
             foreach (var p in new[] { "com.hulu.plus", "com.paypal.android.p2pmobile", "com.x8bit.bitwarden", "com.LogiaGroup.LogiaDeck", "com.samsung.android.app.spage" }) w.PhoneTicks.Add(p);
             w.Go("phone"); Snap.Save(w, Path.Combine(dir, "phone-list-full-" + tag + ".png"), wide, 0);
@@ -201,10 +208,14 @@ namespace HallowUninstall
                 var l = w.PhoneTicked(); var d = new AskDialog(null, PhoneWords.Title(l), PhoneWords.Confirm(l, c.Phone.Device.Title), "Remove and turn off", true);
                 Snap.Save(d, Path.Combine(dir, "phone-confirm-" + look + ".png"), 480, 0); d.Close();
             }
-            w.PhoneGo(); Snap.Save(w, Path.Combine(dir, "phone-done-" + tag + ".png"), wide, h); Done(w);
+            w.PhoneGo(); Snap.Save(w, Path.Combine(dir, "phone-done-" + tag + ".png"), wide, h);
+            // v1.7 History: what was done on the phone, one app put back, and a removal on this PC below it
+            c.History.Entries.Add(Demo.SampleHistory("a", "Orphans", Demo.Today.AddMinutes(-20), false, true)); var he = c.History.Entries[0];
+            if (wide == 1200) { var hi = he.Items.First(i => i.Target == "com.hulu.plus"); var hd = new AskDialog(null, PhoneHistory.AskTitle(he, hi), PhoneHistory.AskText(hi), "Put back", false); Snap.Save(hd, Path.Combine(dir, "history-phone-confirm-" + look + ".png"), 480, 0); hd.Close(); }
+            w.PhonePutBack(he, he.Items.First(i => i.Target == "com.samsung.android.app.spage")); w.Go("history"); Snap.Save(w, Path.Combine(dir, "history-phone-" + tag + ".png"), wide, h); Done(w);
             var bad = FakeAdb.Demo(); bad.AppearsAfter["com.hulu.plus"] = "com.example.surprise"; bad.Refuse["com.discord"] = "Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]"; bad.UnplugAfterChanges = 2;
             MakePhone(bad, out c, out w); c.Phone.Look(); foreach (var p in new[] { "com.discord", "com.hulu.plus", "com.king.candycrushsaga", "com.spotify.music" }) w.PhoneTicks.Add(p);
-            w.PhoneGo(); Snap.Save(w, Path.Combine(dir, "phone-problem-" + tag + ".png"), wide, h); Done(w);
+            w.PhoneGo(); Snap.Save(w, Path.Combine(dir, "phone-problem-" + tag + ".png"), wide, h); w.PhonePutBack(c.History.Entries[0], c.History.Entries[0].Items.Last()); w.Go("history"); Snap.Save(w, Path.Combine(dir, "history-phone-problem-" + tag + ".png"), wide, h); Done(w);
             MakePhone(FakeAdb.Demo(), out c, out w); c.Phone.Look(); w.PhoneFilter = "system"; w.Go("phone"); Snap.Save(w, Path.Combine(dir, "phone-system-" + tag + ".png"), wide, h); Done(w);
             foreach (var st in new[] { "noadb", "none", "unauthorized", "several", "clash", "readonly" })
             {

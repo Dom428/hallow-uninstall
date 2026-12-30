@@ -271,7 +271,7 @@ namespace HallowUninstall
         static HistoryItem Item(PlanStep s)
         {
             return new HistoryItem { Kind = s.Kind, Display = s.Display, Target = s.Name == null ? s.Target : s.Target + " | " + s.Name, Op = s.Op,
-                Backup = s.Ok && System.IO.File.Exists(s.Backup ?? "") ? s.Backup : null, Ok = s.Ok, Error = s.Error, When = s.When };
+                Backup = s.Ok && System.IO.File.Exists(s.Backup ?? "") ? s.Backup : null, Ok = s.Ok, Error = s.Error, When = s.When, Sha = s.Ok ? s.Sha : null };
         }
 
         // the one-line summary for the end of a batch

@@ -1169,7 +1169,7 @@ namespace HallowUninstall
         UIElement HistoryPage()
         {
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-            sp.Children.Add(Header("History", "Everything Hallow Uninstall removed. Registry keys and startup entries come back with Restore registry backup; files and folders come back from the Recycle Bin with Restore files.",
+            sp.Children.Add(Header("History", "Everything Hallow Uninstall removed. Registry keys and startup entries come back with Restore registry backup; files and folders come back from the Recycle Bin with Restore files. Apps on a phone have their own Put back.",
                 Ui.Ghost("Removal report...", "What was removed, what was kept and why - to share when you ask for help (no user or PC name in it)", () => ShowReport(C.History.Entries)), Ui.Ghost("Open Recycle Bin", null, () => C.OpenRecycleBin())));
             if (!string.IsNullOrEmpty(HistoryNote)) { var n = MessageBar(HistoryNote, () => { HistoryNote = null; Rebuild(); }); n.Margin = new Thickness(0, 0, 0, 12); n.CornerRadius = new CornerRadius(10); n.Padding = new Thickness(16, 8, 8, 8); sp.Children.Add(n); }
             if (C.History.Entries.Count == 0) sp.Children.Add(Ui.Card(Wrap("Nothing removed yet.", "Muted")));
@@ -1178,6 +1178,7 @@ namespace HallowUninstall
         }
         UIElement HistoryCard(HistoryEntry e)
         {
+            if (e.Phone != null) return PhoneHistoryCard(e);   // v1.7: done on a phone (PhoneHistory.cs)
             var card = new StackPanel();
             var top = new DockPanel();
             var btns = new StackPanel { Orientation = Orientation.Horizontal };
@@ -1186,8 +1187,8 @@ namespace HallowUninstall
             restore.IsEnabled = regs.Count > 0 && !e.Restored && !C.Busy;
             restore.Click += (s, x) =>
             {
-                if (!C.SnapMode && !Paths.TestMode && !AskDialog.Confirm(this, RestoreTitle, RestoreText, "Restore", false)) return;
-                C.RestoreBackup(e, err => { HistoryNote = err ?? "Registry backup restored" + (e.Items.Any(i => i.Op == Op.DeleteService && i.Ok) ? " - restart Windows to bring back services / drivers." : "."); Rebuild(); });
+                if (!C.SnapMode && !Paths.TestMode && !AskDialog.Confirm(this, RestoreTitle, RegRestore.For(C.History, e, C.L).Text(), "Restore", false)) return;
+                C.RestoreBackup(e, err => { HistoryNote = err ?? C.RestoreNote; Rebuild(); });
             };
             btns.Children.Add(restore);
             // v1.4: files and folders back from the Recycle Bin (only what this app sent there for this entry)
@@ -1241,7 +1242,6 @@ namespace HallowUninstall
             return Ui.Card(card);
         }
         public const string RestoreTitle = "Put back the registry backup?";
-        public const string RestoreText = "The registry keys and startup entries removed here come back.\n\nServices and drivers come back after a restart. Files and folders come back with Restore files.";
         static string OpLabel(string op)
         {
             switch (op)

@@ -51,6 +51,10 @@ namespace HallowUninstall
         public static AdbCmd TurnOff(string s, string pkg) { return Shell(s, pkg, true, 45000, "pm", "disable-user", "--user", "0", pkg); }
         public static AdbCmd TurnOn(string s, string pkg) { return Shell(s, pkg, true, 45000, "pm", "enable", "--user", "0", pkg); }
 
+        // v1.7: every package the phone still has, also ones only another profile uses; and "give it to the main user again" (Android 8 and newer)
+        public static AdbCmd Known(string s) { return Shell(s, null, false, 30000, "pm", "list", "packages", "--user", "0", "-u"); }
+        public static AdbCmd InstallExisting(string s, string pkg) { return Shell(s, pkg, true, 90000, "cmd", "package", "install-existing", "--user", "0", pkg); }
+
         public string CommandLine
         {
             get
@@ -234,7 +238,7 @@ namespace HallowUninstall
         public string Do { get { return Locked != null ? null : System ? (Off ? null : PhoneDo.TurnOff) : PhoneDo.Remove; } }
         public bool CanTurnOn { get { return Off && AdbCmd.ValidPackage(Package); } }
     }
-    public static class PhoneDo { public const string Remove = "remove", TurnOff = "off", TurnOn = "on"; }
+    public static class PhoneDo { public const string Remove = "remove", TurnOff = "off", TurnOn = "on", Install = "existing"; }   // v1.7 Install: an app the phone still has, back for its main user
 
     // what must never go: package -> why. Missing = what couldn't be read (then nothing may be removed)
     public class PhoneDefaults
@@ -352,6 +356,12 @@ namespace HallowUninstall
             if (acc == null) d.Missing.Add("which accessibility apps are on"); else foreach (var p in PhoneParse.SettingPackages(acc)) d.Add(p, "an accessibility app that's switched on");
             return d;
         }
+        // v1.7: what the phone still has, for any profile; null = couldn't be read
+        public HashSet<string> Known(string serial)
+        {
+            var t = Good(AdbCmd.Known(serial)); var l = t == null ? null : PhoneParse.Packages(t);
+            return l == null || l.Count == 0 ? null : new HashSet<string>(l.Select(x => x.Package), StringComparer.Ordinal);
+        }
         string Good(AdbCmd c) { var r = Run(c); return r.Ok ? r.Out : null; }
 
         public PhoneScan Scan(PhoneDevice dev, DateTime now)
@@ -380,11 +390,12 @@ namespace HallowUninstall
     {
         public string Package, Name, Do, State = "waiting", Message;   // waiting | running | ok | failed | unsure | notdone
         public string Title { get { return Name ?? Package; } }
+        public string When, Installer, Left; public bool Already;   // v1.7, for History: when it was done (UTC), who had installed it, does the phone still have a removed app ("yes" / "no" / null); Already: nothing to do, it was so
     }
     public class PhoneRun
     {
         public List<PhoneStep> Steps = new List<PhoneStep>(); public HashSet<string> Before = new HashSet<string>(StringComparer.Ordinal);
-        public List<PhoneListed> Appeared = new List<PhoneListed>(); public string Problem, Phone; public bool Compared; public DateTime Started; public DateTime? Checked;
+        public List<PhoneListed> Appeared = new List<PhoneListed>(); public string Problem, Phone; public bool Compared; public string HistoryId; public DateTime Started; public DateTime? Checked;
         public int Count(string what, string state) { return Steps.Count(s => s.Do == what && s.State == state); }
         public bool Clean { get { return Problem == null && Appeared.Count == 0 && Steps.All(s => s.State == "ok"); } }
     }
@@ -399,16 +410,18 @@ namespace HallowUninstall
             Action<string> rest = why => { foreach (var s in run.Steps.Where(x => x.State == "waiting")) { s.State = "notdone"; s.Message = why; } };
             string err; var now = reader.Lists(serial, out err);
             if (now == null) { run.Problem = "Nothing was changed: " + err + "."; rest("Not done."); tell(); return; }
-            var needsLocks = run.Steps.Any(s => s.Do != PhoneDo.TurnOn); var def = needsLocks ? reader.Defaults(serial) : new PhoneDefaults();   // read again: a default may have changed since the list was drawn
+            var needsLocks = run.Steps.Any(s => s.Do != PhoneDo.TurnOn && s.Do != PhoneDo.Install); var def = needsLocks ? reader.Defaults(serial) : new PhoneDefaults();   // read again: a default may have changed since the list was drawn
             if (def.Missing.Count > 0) { run.Problem = "Nothing was changed: Hallow couldn't read " + string.Join(" or ", def.Missing) + " from the phone."; rest("Not done."); tell(); return; }
             foreach (var a in now) run.Before.Add(a.Package);
             foreach (var s in run.Steps)
             {
                 if (stop != null && stop()) { rest("Not done - you stopped."); break; }
                 var a = now.FirstOrDefault(x => x.Package == s.Package);
+                if (a != null) s.Installer = a.Installer;
+                if (s.Do == PhoneDo.Install && a == null) { var has = reader.Known(serial); if (has != null && !has.Contains(s.Package)) s.Left = "no"; }
                 var no = Refuse(s, a, def); if (no != null) { s.State = "failed"; s.Message = "Left alone: " + no + "."; tell(); continue; }
-                s.State = "running"; tell();
-                var r = reader.Run(s.Do == PhoneDo.Remove ? AdbCmd.Uninstall(serial, s.Package) : s.Do == PhoneDo.TurnOff ? AdbCmd.TurnOff(serial, s.Package) : AdbCmd.TurnOn(serial, s.Package));
+                s.State = "running"; s.When = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture); tell();
+                var r = reader.Run(s.Do == PhoneDo.Remove ? AdbCmd.Uninstall(serial, s.Package) : s.Do == PhoneDo.TurnOff ? AdbCmd.TurnOff(serial, s.Package) : s.Do == PhoneDo.Install ? AdbCmd.InstallExisting(serial, s.Package) : AdbCmd.TurnOn(serial, s.Package));
                 var after = reader.Lists(serial, out err);   // what the phone says now counts, not what the command printed
                 if (after == null)
                 {
@@ -417,16 +430,25 @@ namespace HallowUninstall
                 }
                 now = after; Compare(run, now);
                 var b = now.FirstOrDefault(x => x.Package == s.Package);
-                var done = s.Do == PhoneDo.Remove ? b == null : b != null && b.Off == (s.Do == PhoneDo.TurnOff);
+                var done = s.Do == PhoneDo.Remove ? b == null : s.Do == PhoneDo.Install ? b != null : b != null && b.Off == (s.Do == PhoneDo.TurnOff);
                 s.State = done ? "ok" : "failed";
-                s.Message = done ? (s.Do == PhoneDo.Remove ? "Removed." : s.Do == PhoneDo.TurnOff ? "Turned off." : "Turned on.") : PhoneWords.Failed(r);
+                s.Message = done ? (s.Do == PhoneDo.Remove ? "Removed." : s.Do == PhoneDo.TurnOff ? "Turned off." : s.Do == PhoneDo.Install ? "Put back." : "Turned on.") : PhoneWords.Failed(r);
                 tell();
             }
-            Compare(run, now); tell();
+            Compare(run, now);
+            var gone = run.Steps.Where(s => s.Do == PhoneDo.Remove && s.State == "ok").ToList();   // v1.7: can they come back? Only what the phone still has
+            if (gone.Count > 0) { var has = reader.Known(serial); foreach (var s in gone) s.Left = has == null ? null : has.Contains(s.Package) ? "yes" : "no"; }
+            tell();
         }
         static string Refuse(PhoneStep s, PhoneApp a, PhoneDefaults d)
         {
+            if (s.Do == PhoneDo.Install)
+            {
+                if (a != null) { s.Already = true; return "it's already on the phone"; }
+                return !AdbCmd.ValidPackage(s.Package) ? "its name isn't one Hallow can pass on safely" : s.Left == "no" ? "Android deleted the app, so it can't be put back from here. Install it again from its store" : null;
+            }
             if (a == null) return "it isn't on the phone any more";
+            if (s.Do == PhoneDo.TurnOn) s.Already = !a.Off;
             if (s.Do == PhoneDo.TurnOn) return !AdbCmd.ValidPackage(s.Package) ? "its name isn't one Hallow can pass on safely" : a.Off ? null : "it's already on";
             if (s.Do == PhoneDo.Remove && a.System) return "it's built in - built-in apps are only ever turned off, never removed";
             if (s.Do == PhoneDo.TurnOff && !a.System) return "it isn't built in";
@@ -437,8 +459,8 @@ namespace HallowUninstall
         // anything on the phone now that wasn't there before (an app that was removed and came back counts)
         static void Compare(PhoneRun run, List<PhoneApp> now)
         {
-            var gone = new HashSet<string>(run.Steps.Where(s => s.Do == PhoneDo.Remove && s.State == "ok").Select(s => s.Package), StringComparer.Ordinal);
-            run.Appeared = now.Where(a => !run.Before.Contains(a.Package) || gone.Contains(a.Package)).Select(a => new PhoneListed { Package = a.Package, Installer = a.Installer }).ToList();
+            var gone = new HashSet<string>(run.Steps.Where(s => s.Do == PhoneDo.Remove && s.State == "ok").Select(s => s.Package), StringComparer.Ordinal); var asked = new HashSet<string>(run.Steps.Where(s => s.Do == PhoneDo.Install).Select(s => s.Package), StringComparer.Ordinal);
+            run.Appeared = now.Where(a => (!run.Before.Contains(a.Package) && !asked.Contains(a.Package)) || gone.Contains(a.Package)).Select(a => new PhoneListed { Package = a.Package, Installer = a.Installer }).ToList();
             run.Compared = true; run.Checked = Fmt.Clock();
         }
         // "Check again for new apps": an installer app can take minutes. null = compared
